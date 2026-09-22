@@ -81,7 +81,7 @@ export class LoginPage {
    */
   async expectPageLoaded() {
     await expect(this.page.locator(this.loginContainer)).toBeVisible()
-    await expect(this.page.locator('.brand')).toContainText('空调物联网')
+    await expect(this.page.locator('.brand')).toContainText('物联网智能管控系统')
   }
 
   /**

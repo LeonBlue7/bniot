@@ -1,7 +1,7 @@
 # 前端代码结构
 
 <!-- AUTO-GENERATED -->
-**Last Updated:** 2026-09-22 (登录页去除中国电信品牌元素，备案号移至登录按钮下方)
+**Last Updated:** 2026-09-22 (登录页去除中国电信品牌元素，备案号移至版本行下方)
 
 ## 目录结构
 
@@ -608,7 +608,9 @@ input:-webkit-autofill {
 ### 中国电信品牌 Logo
 
 > **2026-09-22 更新：登录页已去除全部中国电信品牌元素，Logo 仅保留在侧边栏。**
-> 登录页不再引入 Logo 图片，浏览器标签页 favicon 也已移除（`public/favicon.png` 与 `dist/favicon.png` 均已删除，`index.html` 不再有 `<link rel="icon">`，站点无图标）。
+> 登录页不再引入 Logo 图片；浏览器标签页图标已去中国电信化——`public/favicon.png`（中国电信「C」字标）已删除，改为 `public/favicon-blank.png`（32×32 全透明 PNG）。
+> **为什么留一个空白图标而不是直接不声明**：直接删掉 `<link rel="icon">` 后浏览器会沿用已缓存的旧图标（线上 `/favicon.png`、`/favicon.ico` 虽已 404，标签页仍显示中国电信图标）。
+> 声明一个新 URL（`/favicon-blank.png?v=5`）可强制浏览器重新拉取并覆盖缓存，标签页即不再显示任何图标。后续如需换成中性系统图标，替换该文件即可。
 
 - **素材（2026-09-14 起为官方位图）**：
   - `src/assets/china-telecom-logo.png` — 官方完整横版 Logo（牛形图形标 + 书法体「中国电信」+ CHINA TELECOM，电信蓝 #005BAC，透明底），来源百度百科官方词条图片
@@ -618,14 +620,14 @@ input:-webkit-autofill {
 - **深色/浅色主题适配**：默认深色主题下官方蓝色 Logo 对比度不足，用 CSS
   `filter: brightness(0) invert(1)` 反白显示（中国电信官方反白规范用法，alpha 通道保留）；
   `[data-theme='light']` 下 `filter: none` 显示电信蓝原色（仅侧边栏仍适用）
-- E2E 断言由 `BNIoT` 改为匹配「空调物联网」（auth / full-test / comprehensive-test / LoginPage）
+- E2E 断言由 `BNIoT` 改为匹配「物联网智能管控系统」（auth / full-test / comprehensive-test / LoginPage，2026-09-22 随登录页改名同步更新）
 - 历史：2026-09-13 曾使用手绘 SVG（`<text>` 渲染「中国电信」），因字形不标准于 2026-09-14 替换为官方 PNG
 
 ### 登录页备案号（ICP）
 
-- **文案**：`赣ICP备2025068410号`，**位于登录卡片内、登录按钮下方居中**（`.icp-line` / `.icp-link`）
+- **文案**：`赣ICP备2025068410号`，**位于登录卡片内、版本行「物联网智能管控系统 v1.0.0」下方居中**（`.icp-line` / `.icp-link`）
 - **链接**：按工信部要求指向 `https://beian.miit.gov.cn/`，新窗口打开并带 `rel="noopener noreferrer"`
-- **定位（2026-09-22 起）**：随卡片正常文档流排布，顺序为「表单 → 错误提示 → 备案号 → 版本行」；`.icp-line` 仅做 `justify-content: center` + `margin-top: 16px`，不再绝对定位，也不再需要 `pointer-events` 穿透
+- **定位（2026-09-22 起）**：随卡片正常文档流排布，顺序为「表单 → 错误提示 → 底部信息（分隔线 + 版本行）→ 备案号」；`.icp-line` 仅做 `justify-content: center` + `margin-top: 4px`（与版本行成组），不再绝对定位，也不再需要 `pointer-events` 穿透
 - **容器留白**：`.login-container` 的 `padding-bottom` 已由 `64px` 收回为 `24px`（原为底部悬挂条预留）
 - **响应式**：≤480px 时容器内边距统一为 `16px`
 - **历史**：2026-09-22 之前为页面底部居中悬挂（`.icp-bar` 绝对定位）

@@ -93,7 +93,13 @@
           </div>
         </transition>
 
-        <!-- 备案号（登录按钮下方） -->
+        <!-- 底部信息 -->
+        <div class="login-footer">
+          <div class="footer-line" />
+          <span class="footer-text">物联网智能管控系统 v1.0.0</span>
+        </div>
+
+        <!-- 备案号（版本行下方） -->
         <div class="icp-line">
           <a
             class="icp-link"
@@ -101,12 +107,6 @@
             target="_blank"
             rel="noopener noreferrer"
           >赣ICP备2025068410号</a>
-        </div>
-
-        <!-- 底部信息 -->
-        <div class="login-footer">
-          <div class="footer-line" />
-          <span class="footer-text">物联网智能管控系统 v1.0.0</span>
         </div>
       </div>
     </div>
@@ -376,11 +376,11 @@ async function handleLogin() {
   letter-spacing: 0.05em;
 }
 
-/* 备案号（登录按钮下方） */
+/* 备案号（版本行下方） */
 .icp-line {
   display: flex;
   justify-content: center;
-  margin-top: 16px;
+  margin-top: 4px;
 }
 
 .icp-link {
