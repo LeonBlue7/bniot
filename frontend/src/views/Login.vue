@@ -9,19 +9,10 @@
     <!-- 登录卡片 -->
     <div class="login-wrapper">
       <div class="login-card">
-        <!-- Logo 区域 -->
+        <!-- 标题区域 -->
         <div class="login-header">
-          <div class="logo-container">
-            <img
-              src="@/assets/china-telecom-logo.png"
-              class="logo-img"
-              alt="中国电信"
-            />
-            <div class="logo-text">
-              <span class="brand">办公室空调物联网智能管控系统</span>
-              <span class="subtitle">智慧物联</span>
-            </div>
-          </div>
+          <span class="brand">物联网智能管控系统</span>
+          <span class="subtitle">智慧物联</span>
         </div>
 
         <!-- 系统状态指示 -->
@@ -102,22 +93,22 @@
           </div>
         </transition>
 
+        <!-- 备案号（登录按钮下方） -->
+        <div class="icp-line">
+          <a
+            class="icp-link"
+            href="https://beian.miit.gov.cn/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >赣ICP备2025068410号</a>
+        </div>
+
         <!-- 底部信息 -->
         <div class="login-footer">
           <div class="footer-line" />
-          <span class="footer-text">办公室空调物联网智能管控系统 v1.0.0</span>
+          <span class="footer-text">物联网智能管控系统 v1.0.0</span>
         </div>
       </div>
-    </div>
-
-    <!-- 页面底部悬挂的备案号 -->
-    <div class="icp-bar">
-      <a
-        class="icp-link"
-        href="https://beian.miit.gov.cn/"
-        target="_blank"
-        rel="noopener noreferrer"
-      >赣ICP备2025068410号</a>
     </div>
   </div>
 </template>
@@ -173,8 +164,7 @@ async function handleLogin() {
   justify-content: center;
   background: var(--color-bg-primary);
   position: relative;
-  /* 为底部悬挂的备案号预留空间，避免与登录卡片重叠 */
-  padding: 24px 0 64px;
+  padding: 24px 0;
 }
 
 /* 网格背景 */
@@ -234,36 +224,14 @@ async function handleLogin() {
   background: linear-gradient(90deg, transparent, var(--color-cool-primary), transparent);
 }
 
-/* Logo 区域 */
+/* 标题区域 */
 .login-header {
-  text-align: center;
-  margin-bottom: 32px;
-}
-
-.logo-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.logo-img {
-  width: 200px;
-  height: auto;
-  /* 深色主题：官方蓝色 logo 反白显示 */
-  filter: brightness(0) invert(1);
-  transition: filter var(--transition-fast, 0.2s ease);
-}
-
-[data-theme='light'] .logo-img {
-  filter: none;
-}
-
-.logo-text {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  text-align: center;
+  margin-bottom: 32px;
 }
 
 .brand {
@@ -408,17 +376,11 @@ async function handleLogin() {
   letter-spacing: 0.05em;
 }
 
-/* 底部悬挂的备案号 */
-.icp-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 24px;
-  z-index: 1;
+/* 备案号（登录按钮下方） */
+.icp-line {
   display: flex;
   justify-content: center;
-  /* 不遮挡卡片的鼠标交互，仅链接本身可点击 */
-  pointer-events: none;
+  margin-top: 16px;
 }
 
 .icp-link {
@@ -429,7 +391,6 @@ async function handleLogin() {
   letter-spacing: 0.05em;
   text-decoration: none;
   border-radius: var(--radius-md);
-  pointer-events: auto;
   transition: color var(--transition-fast);
 }
 
@@ -462,16 +423,12 @@ async function handleLogin() {
 /* 响应式 */
 @media (max-width: 480px) {
   .login-container {
-    padding: 16px 16px 56px;
+    padding: 16px;
   }
 
   .login-card {
     width: 100%;
     padding: 32px 24px;
-  }
-
-  .icp-bar {
-    bottom: 16px;
   }
 }
 </style>

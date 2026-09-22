@@ -1,7 +1,7 @@
 # 前端代码结构
 
 <!-- AUTO-GENERATED -->
-**Last Updated:** 2026-09-14 (替换为官方中国电信 Logo PNG)
+**Last Updated:** 2026-09-22 (登录页去除中国电信品牌元素，备案号移至登录按钮下方)
 
 ## 目录结构
 
@@ -56,8 +56,8 @@ frontend/
 │   │   ├── industrial.css   # 工业风格主题（CSS 变量）
 │   │   └── style.css        # Chrome autofill 样式覆盖
 │   ├── assets/              # 静态资源
-│   │   ├── china-telecom-logo.svg  # 中国电信完整 Logo（展开态）
-│   │   └── china-telecom-mark.svg  # 中国电信标识（折叠态/favicon）
+│   │   ├── china-telecom-logo.png  # 中国电信完整 Logo（侧边栏展开态）
+│   │   └── china-telecom-mark.png  # 中国电信标识（侧边栏折叠态）
 │   ├── types/               # TypeScript 类型
 │   │   └── index.ts
 │   ├── App.vue              # 根组件（含主题配置）
@@ -601,32 +601,35 @@ input:-webkit-autofill {
 
 ### 页面标题固定
 
-- 所有页面（登录、404、各业务页）`document.title` 统一固定为「办公室空调物联网智能管控系统」
+- 所有页面（登录、404、各业务页）`document.title` 统一固定为「物联网智能管控系统」
 - 标题在 `index.html` 的 `<title>` 中定义
 - `router/index.ts` 路由守卫不再根据 `meta.title` 动态拼接标题（`meta.title` 字段保留但不影响标签标题）
 
 ### 中国电信品牌 Logo
 
+> **2026-09-22 更新：登录页已去除全部中国电信品牌元素，Logo 仅保留在侧边栏。**
+> 登录页不再引入 Logo 图片，浏览器标签页 favicon 也已移除（`public/favicon.png` 与 `dist/favicon.png` 均已删除，`index.html` 不再有 `<link rel="icon">`，站点无图标）。
+
 - **素材（2026-09-14 起为官方位图）**：
   - `src/assets/china-telecom-logo.png` — 官方完整横版 Logo（牛形图形标 + 书法体「中国电信」+ CHINA TELECOM，电信蓝 #005BAC，透明底），来源百度百科官方词条图片
   - `src/assets/china-telecom-mark.png` — 由完整 Logo 裁剪的纯图形标（方形透明画布）
-  - `public/favicon.png` — 图形标 256×256，`index.html` 引用带版本号破缓存
 - **侧边栏（`MainLayout.vue`）**：展开态显示完整 Logo（`.logo-full` 高 28px），折叠态显示纯图形标（`.logo-mark` 32px），移除原 "BNIoT" 文字与内联仪表盘图标
-- **登录页（`Login.vue`）**：`.logo-img` 宽 200px，品牌文案为系统全称，副标题为「智慧物联」
+- **登录页（`Login.vue`）**：已移除 Logo 图片（原 `.logo-img` / `.logo-container` 及其主题 filter 规则一并删除），标题区仅保留品牌文案「物联网智能管控系统」与副标题「智慧物联」
 - **深色/浅色主题适配**：默认深色主题下官方蓝色 Logo 对比度不足，用 CSS
   `filter: brightness(0) invert(1)` 反白显示（中国电信官方反白规范用法，alpha 通道保留）；
-  `[data-theme='light']` 下 `filter: none` 显示电信蓝原色
+  `[data-theme='light']` 下 `filter: none` 显示电信蓝原色（仅侧边栏仍适用）
 - E2E 断言由 `BNIoT` 改为匹配「空调物联网」（auth / full-test / comprehensive-test / LoginPage）
 - 历史：2026-09-13 曾使用手绘 SVG（`<text>` 渲染「中国电信」），因字形不标准于 2026-09-14 替换为官方 PNG
 
 ### 登录页备案号（ICP）
 
-- **文案**：`赣ICP备2025068410号`，位于登录页底部居中悬挂（`.icp-bar` / `.icp-link`）
+- **文案**：`赣ICP备2025068410号`，**位于登录卡片内、登录按钮下方居中**（`.icp-line` / `.icp-link`）
 - **链接**：按工信部要求指向 `https://beian.miit.gov.cn/`，新窗口打开并带 `rel="noopener noreferrer"`
-- **定位**：`.icp-bar` 绝对定位于 `.login-container`（`min-height: 100vh`）底部；视口高度 ≥688px 时即贴合屏幕底部，更矮的视口随页面滚动到底
-- **容器留白**：`.login-container` 的 `padding-bottom: 64px` 为备案号预留空间，保证任何视口下都不与 `.login-card` 重叠
-- **响应式**：≤480px 时容器左右内边距 16px、备案号 `bottom` 收至 16px
-- **相关布局修复**（本次一并处理）：
+- **定位（2026-09-22 起）**：随卡片正常文档流排布，顺序为「表单 → 错误提示 → 备案号 → 版本行」；`.icp-line` 仅做 `justify-content: center` + `margin-top: 16px`，不再绝对定位，也不再需要 `pointer-events` 穿透
+- **容器留白**：`.login-container` 的 `padding-bottom` 已由 `64px` 收回为 `24px`（原为底部悬挂条预留）
+- **响应式**：≤480px 时容器内边距统一为 `16px`
+- **历史**：2026-09-22 之前为页面底部居中悬挂（`.icp-bar` 绝对定位）
+- **相关布局修复**（当时一并处理）：
   - 移除 `.login-container` 原有的 `overflow: hidden`（矮屏下会裁掉卡片且无法滚动），改为 `margin: auto` 溢出安全居中
   - 移动端卡片由 `width: 100%; margin: 16px` 改为由容器内边距控制，消除横向溢出
 
