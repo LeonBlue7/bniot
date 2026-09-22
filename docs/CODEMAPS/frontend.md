@@ -619,6 +619,17 @@ input:-webkit-autofill {
 - E2E 断言由 `BNIoT` 改为匹配「空调物联网」（auth / full-test / comprehensive-test / LoginPage）
 - 历史：2026-09-13 曾使用手绘 SVG（`<text>` 渲染「中国电信」），因字形不标准于 2026-09-14 替换为官方 PNG
 
+### 登录页备案号（ICP）
+
+- **文案**：`赣ICP备2025068410号`，位于登录页底部居中悬挂（`.icp-bar` / `.icp-link`）
+- **链接**：按工信部要求指向 `https://beian.miit.gov.cn/`，新窗口打开并带 `rel="noopener noreferrer"`
+- **定位**：`.icp-bar` 绝对定位于 `.login-container`（`min-height: 100vh`）底部；视口高度 ≥688px 时即贴合屏幕底部，更矮的视口随页面滚动到底
+- **容器留白**：`.login-container` 的 `padding-bottom: 64px` 为备案号预留空间，保证任何视口下都不与 `.login-card` 重叠
+- **响应式**：≤480px 时容器左右内边距 16px、备案号 `bottom` 收至 16px
+- **相关布局修复**（本次一并处理）：
+  - 移除 `.login-container` 原有的 `overflow: hidden`（矮屏下会裁掉卡片且无法滚动），改为 `margin: auto` 溢出安全居中
+  - 移动端卡片由 `width: 100%; margin: 16px` 改为由容器内边距控制，消除横向溢出
+
 ---
 
 ## 微信小程序 (miniprogram/) - 2026-04-30

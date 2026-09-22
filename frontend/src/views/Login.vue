@@ -109,6 +109,16 @@
         </div>
       </div>
     </div>
+
+    <!-- 页面底部悬挂的备案号 -->
+    <div class="icp-bar">
+      <a
+        class="icp-link"
+        href="https://beian.miit.gov.cn/"
+        target="_blank"
+        rel="noopener noreferrer"
+      >赣ICP备2025068410号</a>
+    </div>
   </div>
 </template>
 
@@ -163,7 +173,8 @@ async function handleLogin() {
   justify-content: center;
   background: var(--color-bg-primary);
   position: relative;
-  overflow: hidden;
+  /* 为底部悬挂的备案号预留空间，避免与登录卡片重叠 */
+  padding: 24px 0 64px;
 }
 
 /* 网格背景 */
@@ -194,6 +205,10 @@ async function handleLogin() {
 .login-wrapper {
   position: relative;
   z-index: 1;
+  /* 矮屏下用 auto 外边距居中，避免 flex 居中把卡片顶部裁到视口外 */
+  margin: auto;
+  /* 窄屏下不超出容器，避免横向滚动 */
+  max-width: 100%;
 }
 
 .login-card {
@@ -393,6 +408,40 @@ async function handleLogin() {
   letter-spacing: 0.05em;
 }
 
+/* 底部悬挂的备案号 */
+.icp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  /* 不遮挡卡片的鼠标交互，仅链接本身可点击 */
+  pointer-events: none;
+}
+
+.icp-link {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.05em;
+  text-decoration: none;
+  border-radius: var(--radius-md);
+  pointer-events: auto;
+  transition: color var(--transition-fast);
+}
+
+.icp-link:hover {
+  color: var(--color-cool-primary);
+}
+
+.icp-link:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
 /* 动画 */
 @keyframes pulse {
   0%, 100% { opacity: 1; }
@@ -412,10 +461,17 @@ async function handleLogin() {
 
 /* 响应式 */
 @media (max-width: 480px) {
+  .login-container {
+    padding: 16px 16px 56px;
+  }
+
   .login-card {
     width: 100%;
-    margin: 16px;
     padding: 32px 24px;
+  }
+
+  .icp-bar {
+    bottom: 16px;
   }
 }
 </style>
