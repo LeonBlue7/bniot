@@ -68,6 +68,18 @@ services:
       EMQX_LISTENERS__SSL__DEFAULT__BIND: 8883
       EMQX_LISTENERS__WS__DEFAULT__BIND: 8083
       EMQX_LISTENERS__WSS__DEFAULT__BIND: 8084
+      # SSL 监听器证书（./ssl 已挂载到 /opt/emqx/etc/certs）
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CACERTFILE: /opt/emqx/etc/certs/jxbonner.cloud_bundle.pem
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE: /opt/emqx/etc/certs/jxbonner.cloud_bundle.pem
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE: /opt/emqx/etc/certs/jxbonner.cloud.key
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__VERIFY: verify_none
+      EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__FAIL_IF_NO_PEER_CERT: "false"
+      # WSS 监听器证书（小程序 socket 域名 wss://www.jxbonner.cloud:8084）
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__CACERTFILE: /opt/emqx/etc/certs/jxbonner.cloud_bundle.pem
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__CERTFILE: /opt/emqx/etc/certs/jxbonner.cloud_bundle.pem
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__KEYFILE: /opt/emqx/etc/certs/jxbonner.cloud.key
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__VERIFY: verify_none
+      EMQX_LISTENERS__WSS__DEFAULT__SSL_OPTIONS__FAIL_IF_NO_PEER_CERT: "false"
     volumes:
       - ./volumes/emqx/data:/opt/emqx/data
       - ./volumes/emqx/log:/opt/emqx/log

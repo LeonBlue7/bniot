@@ -254,6 +254,35 @@ docker-compose logs -f emqx
 docker logs bniot-backend --tail 50
 ```
 
+### 更新 SSL 证书
+
+证书文件统一放在项目根目录 `ssl/`，nginx 与 EMQX 均挂载该目录：
+
+| 文件 | 用途 |
+|------|------|
+| `jxbonner.cloud_bundle.pem` | 服务器证书 + 中间证书链（含私钥配对） |
+| `jxbonner.cloud.key` | 私钥 |
+
+1. 替换 `ssl/` 下的证书文件（保持文件名不变）
+2. 重载 Nginx（无需中断服务）：
+   ```bash
+   docker exec bniot-nginx nginx -t && docker exec bniot-nginx nginx -s reload
+   ```
+3. 重建 EMQX 容器（证书路径通过 compose 环境变量传入，`restart` 不会重新读取环境变量）：
+   ```bash
+   docker-compose up -d emqx
+   ```
+4. 验证各端口实际下发的证书有效期：
+   ```bash
+   echo | openssl s_client -connect www.jxbonner.cloud:443  -servername www.jxbonner.cloud 2>/dev/null | openssl x509 -noout -dates
+   echo | openssl s_client -connect www.jxbonner.cloud:8084 -servername www.jxbonner.cloud 2>/dev/null | openssl x509 -noout -dates
+   echo | openssl s_client -connect www.jxbonner.cloud:8883 -servername www.jxbonner.cloud 2>/dev/null | openssl x509 -noout -dates
+   ```
+
+> EMQX 的 8883（MQTT over TLS）与 8084（WSS）监听器证书由 `docker-compose.yml` 中的
+> `EMQX_LISTENERS__{SSL,WSS}__DEFAULT__SSL_OPTIONS__{CACERTFILE,CERTFILE,KEYFILE}` 指定，
+> 未配置时 EMQX 会回退到不存在的 `etc/certs/cacert.pem`，导致 TLS 握手失败。
+
 ---
 
 ## 安全配置清单
