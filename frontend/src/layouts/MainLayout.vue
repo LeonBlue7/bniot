@@ -220,7 +220,8 @@ const menuItems = computed<MenuProps['items']>(() => {
       {
         key: 'PendingDevices',
         icon: () => h(CloudUploadOutlined),
-        label: () => h('span', [
+        // label 必须是字符串或 VNode：写成函数会被渲染成函数源码
+        label: h('span', [
           '待注册设备',
           pendingCount.value > 0
             ? h('span', { class: 'menu-badge' }, String(pendingCount.value))

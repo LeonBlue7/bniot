@@ -88,6 +88,11 @@ test.describe('租户隔离', () => {
       expect(menu.some(text => text.includes(item)), `菜单应包含「${item}」`).toBe(true)
     }
 
+    // 待注册设备菜单项只显示文字（和数量角标），不能出现函数源码等异常文本
+    const pendingItem = page.locator('.sidebar .ant-menu-item', { hasText: '待注册设备' })
+    await expect(pendingItem).toHaveCount(1)
+    expect((await pendingItem.innerText()).trim()).toMatch(/^待注册设备\s*\d*$/)
+
     await page.goto('/pending-devices')
     await expect(page.locator('.ant-card-head-title')).toContainText('待注册设备', { timeout: 15000 })
 

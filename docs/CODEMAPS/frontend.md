@@ -299,6 +299,8 @@ pendingDeviceApi.remove(id)                // 删除记录
 
 **用途**：系统管理员审核未知设备；未注册设备不计入仪表盘和设备列表。
 
+**菜单项（`MainLayout.vue`）**：`items` 的 `label` 必须是字符串或 VNode，写成函数会被界面库渲染成函数源码（2026-12-11 修复）。待注册设备菜单项的 `label` 是 `h('span', [...])`，带数量角标。
+
 ### 告警管理 API (`api/alarms.ts`)
 
 ```typescript
