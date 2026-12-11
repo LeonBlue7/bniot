@@ -1,7 +1,7 @@
 # 后端代码结构
 
 <!-- AUTO-GENERATED -->
-**Last Updated:** 2026-09-14 (修复 paho VERSION2 on_disconnect 回调签名)
+**Last Updated:** 2026-12-11 (按区域拆分租户、系统管理员、待注册设备)
 
 ## 目录结构
 
@@ -16,10 +16,11 @@ backend/
 │   │       ├── __init__.py
 │   │       ├── auth.py      # 认证 API（含 CSRF、修改密码）
 │   │       ├── users.py     # 用户管理 API（仅管理员）
-│   │       ├── tenants.py   # 租户 API（租户列表、当前租户信息）
+│   │       ├── tenants.py   # 租户 API（租户列表、新增租户、当前租户信息）
 │   │       ├── alarms.py    # 告警管理 API
 │   │       ├── devices.py   # 设备 API
 │   │       ├── zones.py     # 分区 API
+│   │       ├── pending_devices.py # 待注册设备 API（仅系统管理员）
 │   │       ├── reports.py   # 报表 API
 │   │       ├── websocket.py # WebSocket 端点
 │   │       ├── logs.py      # 操作日志 API（Phase 1.2）
@@ -58,7 +59,7 @@ backend/
 │   │   ├── reports.py           # 报表服务
 │   │   ├── version_detector.py  # 版本检测
 │   │   ├── permissions.py       # 权限系统（Phase 1.1）
-│   │   ├── device_permission.py # 设备权限服务（分区授权过滤）
+│   │   ├── device_permission.py # 设备可见性服务（系统内唯一的设备可见性规则）
 │   │   ├── param_validator.py   # 参数验证器（V10/V20差异化）
 │   │   ├── operation_log.py     # 操作日志（Phase 1.2）
 │   │   ├── realtime_push.py     # 实时数据推送（Phase 2.3）
@@ -126,20 +127,24 @@ backend/
 
 | 方法 | 路径 | 描述 |
 |------|------|------|
-| GET | `/` | 用户列表（仅管理员） |
-| POST | `/` | 创建用户（仅管理员） |
+| GET | `/` | 用户列表（仅管理员；系统管理员看到所有租户，可按 tenant_id 过滤） |
+| POST | `/` | 创建用户（仅管理员；系统管理员可通过 tenant_id 指定租户） |
 | PUT | `/{user_id}` | 更新用户（仅管理员） |
 | PATCH | `/{user_id}/status` | 启用/禁用用户（仅管理员） |
 | DELETE | `/{user_id}` | 删除用户（仅管理员） |
+
+租户管理员只能管理本租户的用户；系统管理员可以管理所有租户的用户。
+非系统管理员不能禁用、删除或修改系统管理员（即使在同一租户）。
 
 ### 租户管理 (`/api/tenants`)
 
 | 方法 | 路径 | 描述 |
 |------|------|------|
-| GET | `/` | 租户列表（仅管理员，需 USER_CREATE 权限） |
+| GET | `/` | 租户列表（仅管理员，需 USER_CREATE 权限；系统管理员看到全部，租户管理员只看到本租户） |
+| POST | `/` | 新增租户（仅系统管理员） |
 | GET | `/me` | 当前用户所属租户信息（需认证） |
 
-**用途**：用于分区授权管理，获取可选的租户列表进行授权操作。
+**用途**：每个区域对应一个租户；分区授权和用户管理需要租户列表。
 
 ### 告警管理 (`/api/alarms`)
 
@@ -170,6 +175,10 @@ backend/
 | POST | `/batch/delete` | 批量删除设备 |
 | POST | `/batch/move-zone` | 批量迁移分区 |
 | POST | `/batch/set-param` | 批量设置参数 |
+
+**可见性（2026-12-11）**：所有设备接口只返回当前用户可见的设备（规则见"设备可见性服务"），不可见设备一律返回 404。
+操作类接口（修改、删除、控制、设参、批量操作）只对本租户设备生效：跨租户授权的设备只读，返回 403（批量操作在结果中标记"无权操作其他租户的设备"）。
+创建、修改、迁移设备时，分区必须属于设备所在租户。
 
 **新增响应格式（2026-04-16）**：
 
@@ -226,10 +235,23 @@ backend/
 - 确保创建者能立即看到新分区内的设备
 - 避免创建分区后忘记授权的问题
 
-**分区授权管理**（2026-04-20）：
-- 观察员/操作员只能查看已授权分区内的设备
-- 管理员可查看租户内所有设备（包括未分区）
-- 支持分区对多个租户授权
+**分区授权管理**（2026-12-11 更新）：
+- 用户可见分区：本租户的分区 + 被授权给本租户的分区；系统管理员看到全部分区
+- 只能管理本租户的分区（系统管理员可管理所有分区）
+- 支持分区对多个租户授权（跨租户共享）
+
+### 待注册设备 (`/api/pending-devices`) - 2026-12-11
+
+仅系统管理员可访问。未知 IMEI 的设备上线时由 MQTT 处理器记录到待注册列表，不自动建档。
+
+| 方法 | 路径 | 描述 |
+|------|------|------|
+| GET | `/` | 待注册设备列表（默认只返回待审核；status=pending/approved/rejected/all） |
+| GET | `/count` | 待审核数量 |
+| POST | `/{id}/approve` | 批准入网：创建设备并归入指定分区所属租户 |
+| POST | `/batch-approve` | 批量批准到指定分区 |
+| POST | `/{id}/reject` | 忽略（后续上报不再进入待注册列表） |
+| DELETE | `/{id}` | 删除记录（设备再次上报时重新进入待注册列表） |
 
 ### 报表 (`/api/reports`)
 
@@ -268,7 +290,7 @@ backend/
 | GET | `/metrics` | 系统性能指标（需认证） |
 | GET | `/diagnostics/database` | 数据库诊断（需管理员权限） |
 | GET | `/diagnostics/redis` | Redis 诊断（需管理员权限） |
-| GET | `/diagnostics/devices` | 设备诊断（需管理员权限） |
+| GET | `/diagnostics/devices` | 设备诊断（需管理员权限；只统计当前用户可见的设备） |
 
 ### 备份管理 (`/api/backups`) - Phase 3.1
 
@@ -307,7 +329,10 @@ backend/
 1. 小程序调用 `wx.login()` 获取临时 code
 2. 小程序将 code 发送到 `/api/wechat/login`
 3. 后端调用微信 API 获取 openid
-4. 后端查找/创建关联用户，返回 JWT
+4. 后端查找已绑定该 openid 的用户，返回 JWT；未开通的用户返回 403（不自动创建）
+
+**未开通用户**（2026-12-11 起）：登录返回 403"账号未开通，请联系管理员开通后绑定微信"。
+管理员需先在对应租户下创建用户，再由用户在"个人中心"绑定微信。
 
 **请求格式**：
 ```json
@@ -383,17 +408,22 @@ backend/
 | operator | 仅查看(R) | 无权限 | 全权限 |
 | viewer | 仅查看(R) | 无权限 | 仅查看(R) |
 
-### 设备权限服务 (`services/device_permission.py`) - 2026-04-20
+### 设备可见性服务 (`services/device_permission.py`) - 2026-12-11
 
-基于分区授权的设备访问控制：
-- `DevicePermissionService` - 设备权限服务类
+系统内唯一的设备可见性规则，设备、告警、报表、分区、WebSocket 等接口统一调用：
+- `DevicePermissionService` - 设备可见性服务类
+- `conditions()` - 返回用于过滤 Device 的 SQL 条件（系统管理员返回空列表，即不过滤）
+- `visible_device_ids_subquery()` - 可见设备 IMEI 子查询（告警、时序数据过滤用）
 - `get_visible_devices()` - 获取用户可见设备列表
-- `can_access_device()` - 检查单设备访问权限
-- **权限规则**：
-  - 系统管理员：可查看租户内所有设备（包括未分区）
-  - 观察员/操作员：只能查看已授权分区内的设备
-  - 未分区设备：仅管理员可见
+- `can_access_device()` / `can_access_device_by_imei()` - 检查单设备访问权限
+- `writable_conditions()` / `can_write_device()` - 可操作设备的条件
+- **可见性规则（查看）**：
+  - 系统管理员（`users.is_system_admin`）：全部设备
+  - 其他用户：本租户的设备 + 被授权给本租户的分区的设备
   - 禁用用户：无任何设备访问权限
+- **操作规则（修改、删除、控制、设参、处理告警）**：
+  - 系统管理员：全部设备
+  - 其他用户：仅本租户设备；跨租户授权只用于查看，被授权租户不能操作其他租户的设备
 
 ### 参数验证器 (`services/param_validator.py`) - 2026-04-21
 
@@ -436,7 +466,7 @@ V10/V20 协议版本差异化参数验证：
 - `connect()` - 建立连接
 - `disconnect()` - 断开连接
 - `broadcast_to_tenant()` - 租户广播
-- `push_device_data()` - 推送设备数据
+- `push_device_data()` / `push_device_status()` / `push_alarm()` - 按设备可见性规则投递：系统管理员、本租户用户、设备所在分区被授权的租户收到；其他租户不投递
 
 ### 实时数据推送 (`services/realtime_push.py`) - Phase 2.3
 
@@ -532,6 +562,9 @@ V10/V20 协议版本差异化参数验证：
 - 数据上送处理
 - 主动版本探测
 - **电流值转换**：设备上报电流单位 mA，存储/返回时转换为 A（除以 1000）
+- **未注册设备不自动建档**（2026-12-11）：未知 IMEI 的 login/datas/parameter 消息只记录到
+  `pending_devices` 待注册列表，不创建正式设备、不存时序数据；消息照常回复。
+  已注册设备的处理逻辑不变。
 
 ### MQTT 客户端 (`mqtt/client.py`) - 2026-09-14
 
@@ -553,10 +586,11 @@ V10/V20 协议版本差异化参数验证：
 | 表名 | 描述 | 索引 |
 |------|------|------|
 | `tenants` | 租户表 | - |
-| `users` | 用户表（含 wechat_openid 字段） | `idx_users_tenant_id`, `uq_wechat_openid` |
+| `users` | 用户表（含 wechat_openid、is_system_admin 字段） | `idx_users_tenant_id`, `uq_wechat_openid` |
 | `zones` | 分区表 | `idx_zones_tenant_id` |
 | `zone_tenants` | 分区-租户授权表 | `idx_zone_tenants_zone_id`, `idx_zone_tenants_tenant_id`, `uq_zone_tenant` |
 | `devices` | 设备表 | `idx_devices_tenant_id`, `idx_devices_is_online`, `idx_devices_last_seen` |
+| `pending_devices` | 待注册设备表（未知 IMEI 上线记录） | `idx_pending_devices_status`, `idx_pending_devices_last_seen` |
 | `device_data` | 设备数据（时序） | Hypertable, `idx_device_data_time`, `idx_device_data_airstate` |
 | `alarms` | 告警表 | `idx_alarms_tenant_id`, `idx_alarms_device_id`, `idx_alarms_occurred_at` |
 | `operation_logs` | 操作日志 | `idx_operation_logs_tenant_id`, `idx_operation_logs_user_id`, `idx_operation_logs_action` |
@@ -575,14 +609,15 @@ V10/V20 协议版本差异化参数验证：
 **约束**：
 - `uq_zone_tenant` - 唯一约束（zone_id + tenant_id），防止重复授权
 
-**权限规则**：
-- 观察员/操作员只能看到所属租户授权分区内的设备
-- 管理员可以看到租户内所有设备（包括未分区设备）
+**权限规则**（2026-12-11）：
+- 授权分区内的设备对被授权租户的用户可见（跨租户共享）
+- 未授权分区的设备只对本租户用户和系统管理员可见
 
-### users 用户表（2026-04-30 更新）
+### users 用户表（2026-12-11 更新）
 
 **新增字段**：
 - `wechat_openid` - 微信小程序 openid（可选，唯一约束）
+- `is_system_admin` - 系统管理员标记（默认 false）。系统管理员跨租户可见，可管理所有租户的用户、新增租户、管理待注册设备
 
 **用途**：
 - 支持微信小程序登录
@@ -619,6 +654,19 @@ V10/V20 协议版本差异化参数验证：
 |----------|------|----------|
 | `b9f4d3e6f2c5_add_airstate_index_for_runtime_queries.py` | 添加 airstate 索引优化运行时间查询 | 2026-04-15 |
 | `c1e2f3a4b5d6_add_zone_tenants_table.py` | 创建分区-租户授权表（设备权限管理） | 2026-04-20 |
+| `d2f4a5b6c7e8_add_wechat_openid_to_users.py` | 用户表添加 wechat_openid | 2026-04-28 |
+| `e3f5a6b7c8d9_add_is_system_admin_to_users.py` | 用户表添加 is_system_admin | 2026-12-11 |
+| `f4a6b7c8d9e0_add_pending_devices_table.py` | 创建待注册设备表 | 2026-12-11 |
+
+### 生产数据迁移脚本（`scripts/`，2026-12-11）
+
+| 脚本 | 用途 |
+|------|------|
+| `migrate_tenants_precheck.sql` | 迁移前检查（只读） |
+| `migrate_tenants.sql` | 按区域拆分租户：建两个区域租户、设置系统管理员、迁移用户/分区/设备/告警、修正分区授权（事务化，数量不符即中止） |
+| `migrate_tenants_rollback.sql` | 回滚到迁移前状态 |
+
+不迁移 `device_data.tenant_id`（TimescaleDB 压缩分片的 segmentby 列无法更新）；时序数据一律按设备 IMEI 过滤。
 
 ### 索引说明
 

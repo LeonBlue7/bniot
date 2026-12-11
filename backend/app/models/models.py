@@ -4,7 +4,7 @@
 from datetime import UTC, datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +68,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="viewer")  # admin, operator, viewer
+    # 系统管理员：跨租户可见，可管理所有租户的用户和租户本身
+    is_system_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     wechat_openid: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -172,6 +174,39 @@ class Device(Base):
 
     def __repr__(self):
         return f"<Device(id={self.id}, device_id={self.device_id}, name={self.name})>"
+
+
+class PendingDevice(Base):
+    """待注册设备表
+
+    未注册的 IMEI 上线时记录在此，供系统管理员审核；审核通过后才创建正式设备。
+    仪表盘和设备列表只统计已注册设备（devices 表）。
+    """
+    __tablename__ = "pending_devices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(20), unique=True)  # IMEI号
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, approved, rejected
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    message_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_message_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    protocol_version: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    # 索引
+    __table_args__ = (
+        Index('idx_pending_devices_status', 'status'),
+        Index('idx_pending_devices_last_seen', 'last_seen_at'),
+    )
+
+    def __repr__(self):
+        return f"<PendingDevice(id={self.id}, device_id={self.device_id}, status={self.status})>"
 
 
 class DeviceData(Base):

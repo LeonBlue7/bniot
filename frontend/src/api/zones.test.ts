@@ -237,6 +237,7 @@ describe('Zones API', () => {
       const newZone: Zone = {
         id: 5,
         ...createData,
+        tenant_id: 1,
         parent_id: null,
         description: null,
         sort_order: 0,
@@ -258,6 +259,7 @@ describe('Zones API', () => {
       const newZone: Zone = {
         id: 5,
         ...createData,
+        tenant_id: 1,
         parent_id: null,
         description: null,
         sort_order: 0,

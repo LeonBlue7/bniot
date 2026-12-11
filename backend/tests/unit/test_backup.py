@@ -437,6 +437,7 @@ class TestBackupAPIEndpoints:
         mock_user = MagicMock()
         mock_user.tenant_id = 1
         mock_user.role = "viewer"
+        mock_user.is_system_admin = False
 
         mock_db = AsyncMock()
 

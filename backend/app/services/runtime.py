@@ -19,12 +19,13 @@ from app.models import DeviceData
 class RuntimeService:
     """运行时间计算服务 - 基于 airstate 数据
 
-    重要：所有查询必须包含 tenant_id 条件，确保租户隔离
+    重要：调用方必须先确认用户有权访问该设备（DevicePermissionService）。
+    查询按设备 IMEI 过滤；IMEI 全局唯一，因此不再按时序数据的 tenant_id 过滤
+    （历史数据的 tenant_id 可能与设备当前所属租户不一致）。
     """
 
-    def __init__(self, db: AsyncSession, tenant_id: int):
+    def __init__(self, db: AsyncSession):
         self.db = db
-        self.tenant_id = tenant_id
 
     async def calculate_runtime(
         self, device_id: str, start_time: datetime, end_time: datetime,
@@ -54,7 +55,6 @@ class RuntimeService:
             .where(
                 and_(
                     DeviceData.device_id == device_id,
-                    DeviceData.tenant_id == self.tenant_id,  # 租户隔离
                     DeviceData.time >= start_time,
                     DeviceData.time <= end_time,
                     DeviceData.airstate.is_not(None)
@@ -72,7 +72,6 @@ class RuntimeService:
                 .where(
                     and_(
                         DeviceData.device_id == device_id,
-                        DeviceData.tenant_id == self.tenant_id,  # 租户隔离
                         DeviceData.airstate.is_not(None)
                     )
                 )
@@ -180,7 +179,6 @@ class RuntimeService:
             .where(
                 and_(
                     DeviceData.device_id == device_id,
-                    DeviceData.tenant_id == self.tenant_id,  # 租户隔离
                     DeviceData.airstate.is_not(None)
                 )
             )
@@ -204,7 +202,6 @@ class RuntimeService:
             .where(
                 and_(
                     DeviceData.device_id == device_id,
-                    DeviceData.tenant_id == self.tenant_id,  # 租户隔离
                     DeviceData.airstate.is_not(None)
                 )
             )
@@ -268,7 +265,6 @@ class RuntimeService:
             .where(
                 and_(
                     DeviceData.device_id == device_id,
-                    DeviceData.tenant_id == self.tenant_id,  # 租户隔离
                     DeviceData.airstate.is_not(None)
                 )
             )

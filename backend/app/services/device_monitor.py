@@ -109,7 +109,7 @@ class DeviceMonitorService:
             # 推送状态变化
             for device in offline_devices:
                 await self.realtime_push.push_device_status(
-                    device.device_id, device.tenant_id, is_online=False
+                    device.device_id, device.tenant_id, is_online=False, db=db
                 )
                 logger.info(
                     f"设备离线: device_id={device.device_id}, "

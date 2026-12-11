@@ -200,6 +200,50 @@ docker logs bniot-backend --tail 20
 
 ---
 
+## 租户数据迁移（生产）
+
+适用于 2026-12-11 的租户隔离改动：按区域拆分租户（景德镇电信 / 上饶电信）、admin 成为系统管理员。
+脚本位于 `scripts/`，在服务器 `/opt/bniot` 目录下执行。
+
+> 设备按 IMEI 前缀划分：前缀 86431708 的 197 台归上饶电信，其余 170 台归景德镇电信（2026-12-11 确认）。
+> 脚本内含设备数量校验（景德镇 170 台、上饶 197 台）。
+> 如果执行时数量不同，脚本会中止且不产生任何改动，此时应先核对设备归属再决定是否调整脚本。
+
+```bash
+# 1. 备份数据库（必须）
+docker exec bniot-postgres pg_dump -U bniot bniot > backup_$(date +%Y%m%d_%H%M).sql
+
+# 2. 拉取代码并执行表结构迁移（新增 users.is_system_admin、pending_devices 表）
+git pull
+docker compose run --rm --no-deps --entrypoint alembic backend upgrade head
+
+# 3. 迁移前检查（只读），确认租户、用户、分区、设备数量与预期一致
+docker exec -i bniot-postgres psql -U bniot -d bniot < scripts/migrate_tenants_precheck.sql
+
+# 4. 执行数据迁移（单事务，校验失败自动回滚）
+docker exec -i bniot-postgres psql -U bniot -d bniot -v ON_ERROR_STOP=1 < scripts/migrate_tenants.sql
+
+# 5. 重启后端并验证
+docker compose restart backend
+docker logs bniot-backend --tail 50
+```
+
+验证方式：用 admin、jdzdx、srdx 分别登录，仪表盘设备总数应分别为 367、170、197；
+jdzdx 打开上饶设备详情应返回 404。
+
+回滚（需同时回退后端代码，否则系统管理员将看不到任何设备）：
+
+```bash
+docker exec -i bniot-postgres psql -U bniot -d bniot -v ON_ERROR_STOP=1 < scripts/migrate_tenants_rollback.sql
+```
+
+说明：
+- 不迁移 `device_data.tenant_id`（TimescaleDB 压缩分片的 segmentby 列无法更新）；时序数据一律按设备 IMEI 过滤。
+- 迁移后新上线的未知设备进入"待注册设备"列表，不再自动建档；由系统管理员审核后入网。
+- 前端 `frontend/dist` 为构建产物并纳入版本管理，发布前需重新构建并提交。
+
+---
+
 ## 备份与恢复
 
 ### 数据库备份

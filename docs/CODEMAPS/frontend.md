@@ -1,7 +1,7 @@
 # 前端代码结构
 
 <!-- AUTO-GENERATED -->
-**Last Updated:** 2026-09-22 (登录页去除中国电信品牌元素，备案号移至版本行下方)
+**Last Updated:** 2026-12-11 (租户隔离、待注册设备、租户管理)
 
 ## 目录结构
 
@@ -13,10 +13,11 @@ frontend/
 │   │   ├── auth.ts          # 认证 API（login、getCurrentUser、changePassword）
 │   │   ├── devices.ts       # 设备 API（含批量移动分区、参数设置）
 │   │   ├── zones.ts         # 分区 API（含授权管理）
-│   │   ├── tenants.ts       # 租户 API（租户列表、当前租户）
+│   │   ├── tenants.ts       # 租户 API（租户列表、新增租户、当前租户）
 │   │   ├── reports.ts       # 报表 API
 │   │   ├── users.ts         # 用户管理 API
 │   │   ├── alarms.ts        # 告警管理 API
+│   │   ├── pendingDevices.ts # 待注册设备 API（仅系统管理员）
 │   │   └── index.ts         # API 统一导出
 │   ├── views/               # 页面组件
 │   │   ├── Login.vue        # 登录页
@@ -26,7 +27,9 @@ frontend/
 │   │   ├── Zones.vue        # 分区管理（含授权管理界面）
 │   │   ├── Alarms.vue       # 告警中心
 │   │   ├── Reports.vue      # 报表分析（动态导入图表、数据显示优化）
-│   │   ├── Users.vue        # 用户管理（仅管理员）
+│   │   ├── Users.vue        # 用户管理（仅管理员；系统管理员可选择租户）
+│   │   ├── PendingDevices.vue # 待注册设备（仅系统管理员）
+│   │   ├── Tenants.vue      # 租户管理（仅系统管理员）
 │   │   ├── Settings.vue     # 系统设置
 │   │   ├── Profile.vue      # 个人中心（用户信息、修改密码）
 │   │   └── __tests__/       # 页面测试
@@ -132,6 +135,8 @@ BASE_URL=https://www.jxbonner.cloud npx playwright test
 | `/alarms` | Alarms.vue | 告警中心 |
 | `/reports` | Reports.vue | 报表分析 |
 | `/users` | Users.vue | 用户管理（仅管理员） |
+| `/pending-devices` | PendingDevices.vue | 待注册设备（仅系统管理员，路由守卫 `systemAdmin`） |
+| `/tenants` | Tenants.vue | 租户管理（仅系统管理员，路由守卫 `systemAdmin`） |
 | `/settings` | Settings.vue | 系统设置 |
 
 ---
@@ -170,6 +175,8 @@ BASE_URL=https://www.jxbonner.cloud npx playwright test
 - 将分区授权给其他租户
 - 移除对租户的授权
 - 创建分区时自动授权给当前租户
+
+其他租户共享的分区只读（2026-12-11）：不显示授权、编辑、删除、添加子分区按钮，并提示"仅可查看"。
 
 ### 批量移动设备 (`Devices.vue`)
 
@@ -248,11 +255,12 @@ zoneApi.removeAuthorization(zoneId, tenantId) // 移除分区授权
 ### 租户 API (`api/tenants.ts`)
 
 ```typescript
-tenantApi.list()                    // 租户列表（仅管理员）
+tenantApi.list()                    // 租户列表（系统管理员看到全部，租户管理员只看到本租户）
 tenantApi.getCurrent()              // 当前用户所属租户信息
+tenantApi.create({ name, code })    // 新增租户（仅系统管理员）
 ```
 
-**用途**：用于分区授权管理界面，获取可选的租户列表进行授权操作。
+**用途**：分区授权、用户管理（选择租户）、租户管理页面。
 
 ### 报表 API (`api/reports.ts`)
 
@@ -275,6 +283,21 @@ userApi.delete(id)                   // 删除用户
 userApi.bindWechat()                 // 绑定微信小程序（2026-04-30）
 userApi.unbindWechat()               // 解绑微信小程序（2026-04-30）
 ```
+
+创建用户时可传 `tenant_id`（仅系统管理员有效，普通管理员固定为本租户）。
+
+### 待注册设备 API (`api/pendingDevices.ts`) - 2026-12-11
+
+```typescript
+pendingDeviceApi.list(params)              // 待注册设备列表（默认只返回待审核）
+pendingDeviceApi.count()                   // 待审核数量（菜单角标）
+pendingDeviceApi.approve(id, { zone_id, name })  // 批准入网
+pendingDeviceApi.batchApprove(ids, zoneId) // 批量批准到指定分区
+pendingDeviceApi.reject(id)                // 忽略
+pendingDeviceApi.remove(id)                // 删除记录
+```
+
+**用途**：系统管理员审核未知设备；未注册设备不计入仪表盘和设备列表。
 
 ### 告警管理 API (`api/alarms.ts`)
 
@@ -393,8 +416,26 @@ interface User {
   role: 'admin' | 'operator' | 'viewer'
   tenant_id: number
   is_active: boolean
+  is_system_admin?: boolean         // 系统管理员：跨租户可见（2026-12-11）
   created_at: string
   wechat_openid?: string            // 微信小程序 openid（2026-04-30）
+}
+
+// 待注册设备（2026-12-11）
+interface PendingDevice {
+  id: number
+  device_id: string                 // IMEI
+  status: 'pending' | 'approved' | 'rejected'
+  first_seen_at: string
+  last_seen_at: string
+  message_count: number
+  last_message_type: string | null
+  protocol_version: string | null
+  params: Record<string, unknown>
+  reviewed_by: number | null
+  reviewed_at: string | null
+  created_device_id: number | null
+  created_at: string
 }
 
 // 设备

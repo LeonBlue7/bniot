@@ -44,8 +44,12 @@ class UserCreate(UserBase):
 
 
 class UserCreateAPI(UserBase):
-    """用于API创建用户（不包含tenant_id，从当前用户获取）"""
+    """用于API创建用户
+
+    tenant_id：普通用户忽略（固定为当前用户所属租户）；系统管理员可指定租户
+    """
     password: str
+    tenant_id: int | None = None
 
 
 class UserUpdate(BaseModel):
@@ -57,6 +61,7 @@ class UserResponse(UserBase):
     id: int
     tenant_id: int
     is_active: bool
+    is_system_admin: bool = False
     wechat_openid: str | None = None
     created_at: datetime
 
@@ -180,7 +185,8 @@ class ZoneBase(BaseModel):
 
 
 class ZoneCreate(ZoneBase):
-    tenant_id: int
+    # 分区所属租户：普通用户忽略（固定为本租户），系统管理员可指定
+    tenant_id: int | None = None
 
 
 class ZoneUpdate(BaseModel):
@@ -207,7 +213,8 @@ class DeviceBase(BaseModel):
 
 
 class DeviceCreate(DeviceBase):
-    tenant_id: int
+    # 设备所属租户：普通用户忽略此字段（固定为本租户），系统管理员可指定
+    tenant_id: int | None = None
     sim_card: str | None = None
 
 
@@ -400,6 +407,47 @@ class DeviceDataResponse(DeviceDataBase):
 
     class Config:
         from_attributes = True
+
+
+# ============ 待注册设备 ============
+class PendingDeviceResponse(BaseModel):
+    """待注册设备响应"""
+    id: int
+    device_id: str
+    status: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    message_count: int
+    last_message_type: str | None = None
+    protocol_version: str | None = None
+    params: dict[str, Any] = {}
+    reviewed_by: int | None = None
+    reviewed_at: datetime | None = None
+    created_device_id: int | None = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class PendingDeviceListResponse(BaseModel):
+    """待注册设备分页响应"""
+    items: list[PendingDeviceResponse]
+    total: int
+    skip: int
+    limit: int
+
+
+class PendingDeviceApproveRequest(BaseModel):
+    """批准待注册设备"""
+    zone_id: int
+    name: str | None = None
+
+
+class PendingDeviceBatchApproveRequest(BaseModel):
+    """批量批准待注册设备"""
+    ids: list[int]
+    zone_id: int
 
 
 # ============ 告警 ============

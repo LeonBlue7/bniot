@@ -152,6 +152,10 @@ class PermissionChecker:
             # 禁用用户无权限
             return set()
 
+        # 系统管理员拥有全部权限
+        if self.user.is_system_admin:
+            return set(Permission)
+
         # 根据角色获取权限
         role_permissions = ROLE_PERMISSIONS.get(self.user.role, set())
         return role_permissions
@@ -249,21 +253,26 @@ async def can_manage_user(
         bool: 是否可以管理
 
     管理员不能:
-        1. 管理其他租户的用户
+        1. 管理其他租户的用户（系统管理员除外）
         2. 操作禁用的管理员账号
 
     注意: "不能删除/禁用自己"的检查应在业务逻辑层面处理，
           此函数仅检查租户隔离和权限。
     """
-    # 1. 检查是否同租户
-    if admin.tenant_id != target_user.tenant_id:
-        return False
-
-    # 2. 检查管理员是否活跃
+    # 1. 检查管理员是否活跃
     if not admin.is_active:
         return False
 
-    return True
+    # 2. 系统管理员可以管理所有租户的用户
+    if admin.is_system_admin:
+        return True
+
+    # 3. 非系统管理员不能管理系统管理员（不能禁用、删除或降级）
+    if target_user.is_system_admin:
+        return False
+
+    # 4. 普通租户管理员只能管理本租户的用户
+    return admin.tenant_id == target_user.tenant_id
 
 
 def get_user_permissions(user: User) -> set[Permission]:

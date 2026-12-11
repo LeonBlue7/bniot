@@ -6,12 +6,12 @@
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models import User
+from app.models import Tenant, User
 from app.schemas import Message, UserCreateAPI, UserResponse, UserStatusUpdate, UserUpdate, WechatBindRequest, WechatBindResponse, WechatUnbindResponse
 from app.services.auth import get_current_user, get_password_hash
 from app.services.permissions import can_manage_user, Permission, require_permission
@@ -19,6 +19,15 @@ from app.services.wechat import get_wechat_openid_async
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+async def _get_manageable_user(db: AsyncSession, user_id: int, current_user: User) -> User | None:
+    """获取当前用户可管理的目标用户：本租户的用户；系统管理员可管理所有用户"""
+    query = select(User).where(User.id == user_id)
+    if not current_user.is_system_admin:
+        query = query.where(User.tenant_id == current_user.tenant_id)
+    result = await db.execute(query)
+    return result.scalar_one_or_none()
 
 
 # ============ 特定路径路由（必须在参数化路由之前） ============
@@ -113,13 +122,21 @@ async def unbind_wechat(
 
 @router.get("", response_model=list[UserResponse])
 async def list_users(
+    tenant_id: int | None = Query(None, description="按租户过滤（仅系统管理员）"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.USER_READ))
 ):
-    """获取用户列表"""
-    result = await db.execute(
-        select(User).where(User.tenant_id == current_user.tenant_id)
-    )
+    """获取用户列表
+
+    系统管理员看到所有租户的用户（可按租户过滤）；租户管理员只看到本租户用户。
+    """
+    query = select(User)
+    if current_user.is_system_admin:
+        if tenant_id is not None:
+            query = query.where(User.tenant_id == tenant_id)
+    else:
+        query = query.where(User.tenant_id == current_user.tenant_id)
+    result = await db.execute(query)
     return result.scalars().all()
 
 
@@ -149,9 +166,20 @@ async def create_user(
             detail=f"无效角色，有效角色为: {', '.join(valid_roles)}"
         )
 
-    # 创建用户，tenant_id 从当前用户获取
+    # 确定用户所属租户：普通管理员固定为本租户；系统管理员可指定租户
+    if current_user.is_system_admin and user_in.tenant_id is not None:
+        tenant_id = user_in.tenant_id
+        tenant_result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
+        if not tenant_result.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="租户不存在")
+    else:
+        if user_in.tenant_id is not None and user_in.tenant_id != current_user.tenant_id:
+            raise HTTPException(status_code=403, detail="无权在其他租户创建用户")
+        tenant_id = current_user.tenant_id
+
+    # 创建用户
     user = User(
-        tenant_id=current_user.tenant_id,
+        tenant_id=tenant_id,
         username=user_in.username,
         password_hash=get_password_hash(user_in.password),
         role=user_in.role,
@@ -176,13 +204,7 @@ async def update_user(
     current_user: User = Depends(require_permission(Permission.USER_UPDATE))
 ):
     """更新用户（仅管理员）"""
-    result = await db.execute(
-        select(User).where(
-            User.id == user_id,
-            User.tenant_id == current_user.tenant_id
-        )
-    )
-    user = result.scalar_one_or_none()
+    user = await _get_manageable_user(db, user_id, current_user)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -227,13 +249,7 @@ async def update_user_status(
     current_user: User = Depends(require_permission(Permission.USER_UPDATE))
 ):
     """启用/禁用用户（仅管理员）"""
-    result = await db.execute(
-        select(User).where(
-            User.id == user_id,
-            User.tenant_id == current_user.tenant_id
-        )
-    )
-    user = result.scalar_one_or_none()
+    user = await _get_manageable_user(db, user_id, current_user)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -272,13 +288,7 @@ async def delete_user(
     current_user: User = Depends(require_permission(Permission.USER_DELETE))
 ):
     """删除用户（仅管理员）"""
-    result = await db.execute(
-        select(User).where(
-            User.id == user_id,
-            User.tenant_id == current_user.tenant_id
-        )
-    )
-    user = result.scalar_one_or_none()
+    user = await _get_manageable_user(db, user_id, current_user)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

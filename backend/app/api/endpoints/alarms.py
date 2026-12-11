@@ -6,16 +6,43 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models import Alarm, User
+from app.models import Alarm, Device, User
 from app.schemas import AlarmResponse
 from app.services.auth import get_current_user
+from app.services.device_permission import DevicePermissionService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+async def _alarm_conditions(db: AsyncSession, user: User) -> list:
+    """告警可见性条件
+
+    与设备可见性规则一致：
+    - 系统管理员：全部告警
+    - 其他用户：仅可见设备的告警
+    """
+    if user.is_system_admin:
+        return []
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(user)
+    return [Alarm.device_id.in_(visible_device_ids)]
+
+
+async def _operable_alarm_conditions(db: AsyncSession, user: User) -> list:
+    """可处理告警的条件：告警所属设备必须可操作
+
+    跨租户授权只用于查看：被授权租户可以查看其他租户设备的告警，但不能处理。
+    系统管理员不限；其他用户只能处理本租户设备的告警。
+    """
+    if user.is_system_admin:
+        return []
+    return [Alarm.device_id.in_(
+        select(Device.device_id).where(Device.tenant_id == user.tenant_id)
+    )]
 
 
 class BatchHandleRequest(BaseModel):
@@ -34,8 +61,8 @@ async def list_alarms(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """获取告警列表"""
-    query = select(Alarm).where(Alarm.tenant_id == current_user.tenant_id)
+    """获取告警列表（仅可见设备的告警）"""
+    query = select(Alarm).where(*await _alarm_conditions(db, current_user))
 
     if is_resolved is not None:
         query = query.where(Alarm.is_resolved == is_resolved)
@@ -57,23 +84,18 @@ async def get_alarm_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """获取告警统计"""
+    """获取告警统计（仅可见设备的告警）"""
+    alarm_conditions = await _alarm_conditions(db, current_user)
+
     # 总告警数
     total_result = await db.execute(
-        select(func.count(Alarm.id)).where(
-            Alarm.tenant_id == current_user.tenant_id
-        )
+        select(func.count(Alarm.id)).where(*alarm_conditions)
     )
     total_alarms = total_result.scalar() or 0
 
     # 未处理告警数
     unresolved_result = await db.execute(
-        select(func.count(Alarm.id)).where(
-            and_(
-                Alarm.tenant_id == current_user.tenant_id,
-                Alarm.is_resolved == False
-            )
-        )
+        select(func.count(Alarm.id)).where(*alarm_conditions, Alarm.is_resolved == False)
     )
     unresolved_alarms = unresolved_result.scalar() or 0
 
@@ -94,7 +116,7 @@ async def get_alarm(
     result = await db.execute(
         select(Alarm).where(
             Alarm.id == alarm_id,
-            Alarm.tenant_id == current_user.tenant_id
+            *await _alarm_conditions(db, current_user)
         )
     )
     alarm = result.scalar_one_or_none()
@@ -112,11 +134,11 @@ async def handle_alarm(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """处理单个告警"""
+    """处理单个告警（只能处理本租户设备的告警；系统管理员不限）"""
     result = await db.execute(
         select(Alarm).where(
             Alarm.id == alarm_id,
-            Alarm.tenant_id == current_user.tenant_id
+            *await _alarm_conditions(db, current_user)
         )
     )
     alarm = result.scalar_one_or_none()
@@ -124,6 +146,19 @@ async def handle_alarm(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="告警不存在"
+        )
+
+    # 跨租户授权的设备只读：其告警不能处理
+    operable = await db.execute(
+        select(Alarm.id).where(
+            Alarm.id == alarm_id,
+            *await _operable_alarm_conditions(db, current_user)
+        )
+    )
+    if operable.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权处理其他租户设备的告警"
         )
 
     alarm.is_resolved = True
@@ -148,17 +183,18 @@ async def batch_handle_alarms(
             detail="告警ID列表不能为空"
         )
 
-    # 查询属于当前租户且未处理的告警
+    # 查询当前用户可见、可处理且未处理的告警
     result = await db.execute(
         select(Alarm).where(
             Alarm.id.in_(request.alarm_ids),
-            Alarm.tenant_id == current_user.tenant_id,
+            *await _alarm_conditions(db, current_user),
+            *await _operable_alarm_conditions(db, current_user),
             Alarm.is_resolved == False
         )
     )
     alarms = result.scalars().all()
 
-    # 检查是否有不属于当前租户或已处理的告警
+    # 检查是否有不可见、不可处理或已处理的告警
     all_requested_ids = set(request.alarm_ids)
     handled_ids = set(a.id for a in alarms)
     invalid_ids = all_requested_ids - handled_ids
@@ -187,6 +223,6 @@ async def batch_handle_alarms(
 
     if invalid_ids:
         response["invalid_ids"] = list(invalid_ids)
-        response["warning"] = f"{len(invalid_ids)} 个告警ID不属于当前租户或已处理，未能处理"
+        response["warning"] = f"{len(invalid_ids)} 个告警ID不可见、不可处理或已处理，未能处理"
 
     return response

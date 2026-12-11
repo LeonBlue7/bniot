@@ -1,6 +1,11 @@
 """
 MQTT 消息处理器
 处理设备上报的各类消息，并实时推送到 WebSocket 客户端
+
+设备注册规则：
+- 已注册设备（devices 表中存在）：正常处理并入库
+- 未注册设备：只记录到待注册列表（pending_devices），不创建正式设备、不存时序数据；
+  消息照常回复，避免设备反复重试。系统管理员审核通过后才会成为正式设备。
 """
 import json
 from collections.abc import Callable
@@ -8,9 +13,10 @@ from datetime import UTC, datetime
 
 from loguru import logger
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Device, DeviceData, Tenant
+from app.models import Device, DeviceData, PendingDevice
 from app.mqtt.client import get_mqtt_client
 from app.services import ProtocolParserRegistry, get_version_detector
 from app.services.realtime_push import get_realtime_push_service
@@ -27,6 +33,7 @@ class MQTTMessageHandler:
         """
         处理设备上线消息
 
+        未注册设备只记录到待注册列表。
         收到 login 后主动发送 getparam 探测版本
         """
         try:
@@ -34,18 +41,21 @@ class MQTTMessageHandler:
             logger.info(f"设备上线: {device_id}, data: {data}")
 
             async with self.db_session_factory() as db:
-                # 查找或创建设备
-                device = await self._get_or_create_device(db, device_id)
+                device = await self._get_device(db, device_id)
 
-                # 更新设备在线状态
-                device.is_online = True
-                device.last_seen_at = datetime.now(UTC)
-                await db.commit()
+                if device is None:
+                    # 未注册设备：只记录待注册
+                    await self._record_pending(db, device_id, "login")
+                else:
+                    # 更新设备在线状态
+                    device.is_online = True
+                    device.last_seen_at = datetime.now(UTC)
+                    await db.commit()
 
-                # 推送设备状态变化到 WebSocket
-                await self.realtime_push.push_device_status(
-                    device_id, device.tenant_id, is_online=True
-                )
+                    # 推送设备状态变化到 WebSocket
+                    await self.realtime_push.push_device_status(
+                        device_id, device.tenant_id, is_online=True, db=db
+                    )
 
             # 主动发送 getparam 探测版本
             await self._send_getparam(device_id)
@@ -65,36 +75,39 @@ class MQTTMessageHandler:
             logger.debug(f"设备数据上送: {device_id}, temp: {msg_data.get('temp')}")
 
             async with self.db_session_factory() as db:
-                # 获取或创建设备（设备可能不发送 login 消息）
-                device = await self._get_or_create_device(db, device_id)
+                device = await self._get_device(db, device_id)
 
-                # 保存数据到时序表（电流值从mA转换为A）
-                raw_current = msg_data.get("current")
-                device_data = DeviceData(
-                    device_id=device_id,
-                    tenant_id=device.tenant_id,
-                    temp=msg_data.get("temp"),
-                    humi=msg_data.get("humi"),
-                    airstate=msg_data.get("airstate"),
-                    current=raw_current / 1000.0 if raw_current else None,
-                    csq=msg_data.get("csq"),
-                    air_err=msg_data.get("air_err"),
-                    alarmtemp=msg_data.get("alarmtemp"),
-                    alarmhumi=msg_data.get("alarmhumi"),
-                )
-                db.add(device_data)
+                if device is None:
+                    # 未注册设备：只记录待注册，不存时序数据
+                    await self._record_pending(db, device_id, "datas")
+                else:
+                    # 保存数据到时序表（电流值从mA转换为A）
+                    raw_current = msg_data.get("current")
+                    device_data = DeviceData(
+                        device_id=device_id,
+                        tenant_id=device.tenant_id,
+                        temp=msg_data.get("temp"),
+                        humi=msg_data.get("humi"),
+                        airstate=msg_data.get("airstate"),
+                        current=raw_current / 1000.0 if raw_current else None,
+                        csq=msg_data.get("csq"),
+                        air_err=msg_data.get("air_err"),
+                        alarmtemp=msg_data.get("alarmtemp"),
+                        alarmhumi=msg_data.get("alarmhumi"),
+                    )
+                    db.add(device_data)
 
-                # 更新设备状态（在线状态和最后通信时间）
-                device.is_online = True
-                device.last_seen_at = datetime.now(UTC)
-                await db.commit()
+                    # 更新设备状态（在线状态和最后通信时间）
+                    device.is_online = True
+                    device.last_seen_at = datetime.now(UTC)
+                    await db.commit()
 
-                # 推送实时数据到 WebSocket
-                await self.realtime_push.push_device_data(
-                    device_id, device.tenant_id, msg_data
-                )
+                    # 推送实时数据到 WebSocket
+                    await self.realtime_push.push_device_data(
+                        device_id, device.tenant_id, msg_data, db=db
+                    )
 
-            # 发送回复
+            # 发送回复（已注册和未注册设备都回复，避免设备重试）
             await self._send_reply(device_id, "datas_reply", mid, 200)
 
         except Exception as e:
@@ -132,6 +145,11 @@ class MQTTMessageHandler:
                     device.is_online = True
                     device.last_seen_at = datetime.now(UTC)
                     await db.commit()
+                else:
+                    # 未注册设备：参数记录到待注册列表
+                    await self._record_pending(
+                        db, device_id, "getparam_reply", params=param_data, protocol_version=version
+                    )
 
             logger.info(f"设备 {device_id} 版本: {version}, 参数已更新")
 
@@ -163,6 +181,11 @@ class MQTTMessageHandler:
                     device.is_online = True
                     device.last_seen_at = datetime.now(UTC)
                     await db.commit()
+                else:
+                    # 未注册设备：参数记录到待注册列表
+                    await self._record_pending(
+                        db, device_id, "parameter", params=param_data, protocol_version=version
+                    )
 
             # 发送回复
             await self._send_reply(device_id, "parameter_reply", mid, 200)
@@ -185,6 +208,8 @@ class MQTTMessageHandler:
                     device.is_online = True
                     device.last_seen_at = datetime.now(UTC)
                     await db.commit()
+                else:
+                    logger.debug(f"未注册设备的控制回复，已忽略: {device_id}")
 
         except Exception as e:
             logger.exception(f"处理控制回复消息失败: {e}")
@@ -204,6 +229,8 @@ class MQTTMessageHandler:
                     device.is_online = True
                     device.last_seen_at = datetime.now(UTC)
                     await db.commit()
+                else:
+                    logger.debug(f"未注册设备的设置回复，已忽略: {device_id}")
 
         except Exception as e:
             logger.exception(f"处理设置回复消息失败: {e}")
@@ -211,33 +238,70 @@ class MQTTMessageHandler:
     # ============ 辅助方法 ============
 
     async def _get_device(self, db: AsyncSession, device_id: str) -> Device | None:
-        """获取设备"""
+        """获取已注册设备"""
         result = await db.execute(
             select(Device).where(Device.device_id == device_id)
         )
         return result.scalar_one_or_none()
 
-    async def _get_or_create_device(self, db: AsyncSession, device_id: str) -> Device:
-        """获取或创建设备"""
-        device = await self._get_device(db, device_id)
-        if device:
-            return device
+    async def _record_pending(
+        self,
+        db: AsyncSession,
+        device_id: str,
+        message_type: str,
+        params: dict | None = None,
+        protocol_version: str | None = None
+    ) -> None:
+        """
+        记录未注册设备的上线消息（不创建正式设备）
 
-        # 创建新设备（使用默认租户）
-        result = await db.execute(select(Tenant).limit(1))
-        tenant = result.scalar_one_or_none()
-
-        device = Device(
-            tenant_id=tenant.id if tenant else 1,
-            device_id=device_id,
-            name=f"设备_{device_id[-6:]}",
-            protocol_version="V10",
+        - 新设备：新增一条待注册记录
+        - 待注册：更新计数、最后上报时间和参数
+        - 已忽略（rejected）：保持不变
+        - 已批准但设备已不存在：退回待注册
+        """
+        now = datetime.now(UTC)
+        result = await db.execute(
+            select(PendingDevice).where(PendingDevice.device_id == device_id)
         )
-        db.add(device)
-        await db.commit()
-        await db.refresh(device)
-        logger.info(f"创建新设备: {device_id}")
-        return device
+        pending = result.scalar_one_or_none()
+
+        if pending is None:
+            pending = PendingDevice(
+                device_id=device_id,
+                status="pending",
+                first_seen_at=now,
+                last_seen_at=now,
+                message_count=1,
+                last_message_type=message_type,
+                protocol_version=protocol_version,
+                params=params or {},
+            )
+            db.add(pending)
+            logger.info(f"发现未注册设备，已加入待注册列表: {device_id}")
+        elif pending.status == "rejected":
+            return
+        else:
+            if pending.status == "approved":
+                logger.warning(f"已批准但设备不存在，退回待注册: {device_id}")
+                pending.status = "pending"
+                pending.reviewed_by = None
+                pending.reviewed_at = None
+                pending.created_device_id = None
+            pending.last_seen_at = now
+            pending.message_count = (pending.message_count or 0) + 1
+            pending.last_message_type = message_type
+            if params:
+                pending.params = params
+            if protocol_version:
+                pending.protocol_version = protocol_version
+
+        try:
+            await db.commit()
+        except IntegrityError:
+            # 并发消息同时插入同一 IMEI；下一条消息会更新记录
+            await db.rollback()
+            logger.warning(f"待注册记录并发写入冲突，已忽略: {device_id}")
 
     async def _send_getparam(self, device_id: str):
         """发送参数查询命令"""

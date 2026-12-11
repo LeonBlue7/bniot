@@ -54,7 +54,7 @@ class TestRealtimeDataPushService:
             )
 
             service.manager.push_device_status.assert_called_once_with(
-                "device_001", 1, True
+                "device_001", 1, True, db=None
             )
 
     @pytest.mark.asyncio
@@ -72,7 +72,7 @@ class TestRealtimeDataPushService:
             )
 
             service.manager.push_device_status.assert_called_once_with(
-                "device_001", 1, False
+                "device_001", 1, False, db=None
             )
 
     @pytest.mark.asyncio
@@ -141,7 +141,7 @@ class TestRealtimePushIntegration:
         # 模拟实际调用以验证消息格式
         captured_message = None
 
-        async def mock_push(device_id, tenant_id, message):
+        async def mock_push(device_id, tenant_id, message, db=None):
             captured_message = message
 
         with patch.object(service.manager, 'push_device_data', new=mock_push):

@@ -31,6 +31,8 @@ export interface User {
   role: 'admin' | 'operator' | 'viewer'
   tenant_id: number
   is_active: boolean
+  // 系统管理员：跨租户可见，可管理所有租户的用户和租户本身
+  is_system_admin?: boolean
   created_at: string
   wechat_openid?: string | null
 }
@@ -61,7 +63,8 @@ export interface ZoneCreate {
   parent_id?: number | null
   description?: string | null
   sort_order?: number
-  tenant_id: number
+  // 普通用户忽略（固定为本租户），系统管理员可指定
+  tenant_id?: number
 }
 
 export interface ZoneUpdate {
@@ -115,7 +118,8 @@ export interface DeviceCreate {
   device_id: string
   name: string
   zone_id?: number | null
-  tenant_id: number
+  // 普通用户忽略（固定为本租户），系统管理员可指定
+  tenant_id?: number
   sim_card?: string | null
 }
 
@@ -146,6 +150,32 @@ export interface DeviceData {
   air_err: number | null
   alarmtemp: number | null
   alarmhumi: number | null
+}
+
+// ============ 待注册设备 ============
+export type PendingDeviceStatus = 'pending' | 'approved' | 'rejected'
+
+export interface PendingDevice {
+  id: number
+  device_id: string
+  status: PendingDeviceStatus
+  first_seen_at: string
+  last_seen_at: string
+  message_count: number
+  last_message_type: string | null
+  protocol_version: string | null
+  params: Record<string, unknown>
+  reviewed_by: number | null
+  reviewed_at: string | null
+  created_device_id: number | null
+  created_at: string
+}
+
+export interface PendingDeviceListResponse {
+  items: PendingDevice[]
+  total: number
+  skip: number
+  limit: number
 }
 
 // ============ 告警 ============

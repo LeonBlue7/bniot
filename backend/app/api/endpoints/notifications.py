@@ -53,10 +53,10 @@ async def list_notification_rules(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """获取通知规则列表"""
-    query = select(NotificationRule).where(
-        NotificationRule.tenant_id == current_user.tenant_id
-    )
+    """获取通知规则列表（系统管理员看到全部，其他用户看到本租户）"""
+    query = select(NotificationRule)
+    if not current_user.is_system_admin:
+        query = query.where(NotificationRule.tenant_id == current_user.tenant_id)
 
     if is_enabled is not None:
         query = query.where(NotificationRule.is_enabled == is_enabled)
@@ -98,13 +98,11 @@ async def get_notification_rule(
     current_user: User = Depends(get_current_user)
 ):
     """获取单个通知规则"""
+    conditions = [NotificationRule.id == rule_id]
+    if not current_user.is_system_admin:
+        conditions.append(NotificationRule.tenant_id == current_user.tenant_id)
     result = await db.execute(
-        select(NotificationRule).where(
-            and_(
-                NotificationRule.id == rule_id,
-                NotificationRule.tenant_id == current_user.tenant_id
-            )
-        )
+        select(NotificationRule).where(and_(*conditions))
     )
     rule = result.scalar_one_or_none()
 
@@ -141,7 +139,7 @@ async def update_notification_rule(
 
     rule = await service.update_rule(
         rule_id=rule_id,
-        tenant_id=current_user.tenant_id,
+        tenant_id=None if current_user.is_system_admin else current_user.tenant_id,
         **update_data
     )
 
@@ -166,7 +164,7 @@ async def delete_notification_rule(
 
     success = await service.delete_rule(
         rule_id=rule_id,
-        tenant_id=current_user.tenant_id
+        tenant_id=None if current_user.is_system_admin else current_user.tenant_id
     )
 
     if not success:
@@ -188,10 +186,10 @@ async def list_notification_records(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """获取通知记录列表"""
-    query = select(NotificationRecord).where(
-        NotificationRecord.tenant_id == current_user.tenant_id
-    )
+    """获取通知记录列表（系统管理员看到全部，其他用户看到本租户）"""
+    query = select(NotificationRecord)
+    if not current_user.is_system_admin:
+        query = query.where(NotificationRecord.tenant_id == current_user.tenant_id)
 
     if alarm_id is not None:
         query = query.where(NotificationRecord.alarm_id == alarm_id)
@@ -210,22 +208,24 @@ async def get_notification_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """获取通知统计"""
+    """获取通知统计（系统管理员统计全部，其他用户统计本租户）"""
+    record_conditions = []
+    rule_conditions = []
+    if not current_user.is_system_admin:
+        record_conditions.append(NotificationRecord.tenant_id == current_user.tenant_id)
+        rule_conditions.append(NotificationRule.tenant_id == current_user.tenant_id)
+
     # 总通知数
     total_result = await db.execute(
-        select(func.count(NotificationRecord.id)).where(
-            NotificationRecord.tenant_id == current_user.tenant_id
-        )
+        select(func.count(NotificationRecord.id)).where(*record_conditions)
     )
     total = total_result.scalar() or 0
 
     # 成功发送数
     sent_result = await db.execute(
         select(func.count(NotificationRecord.id)).where(
-            and_(
-                NotificationRecord.tenant_id == current_user.tenant_id,
-                NotificationRecord.status == "sent"
-            )
+            *record_conditions,
+            NotificationRecord.status == "sent"
         )
     )
     sent_count = sent_result.scalar() or 0
@@ -233,19 +233,15 @@ async def get_notification_stats(
     # 失败数
     failed_result = await db.execute(
         select(func.count(NotificationRecord.id)).where(
-            and_(
-                NotificationRecord.tenant_id == current_user.tenant_id,
-                NotificationRecord.status == "failed"
-            )
+            *record_conditions,
+            NotificationRecord.status == "failed"
         )
     )
     failed_count = failed_result.scalar() or 0
 
     # 规则数
     rules_result = await db.execute(
-        select(func.count(NotificationRule.id)).where(
-            NotificationRule.tenant_id == current_user.tenant_id
-        )
+        select(func.count(NotificationRule.id)).where(*rule_conditions)
     )
     rules_count = rules_result.scalar() or 0
 

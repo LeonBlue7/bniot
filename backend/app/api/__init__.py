@@ -3,7 +3,7 @@ API 路由注册
 """
 from fastapi import APIRouter
 
-from app.api.endpoints import alarms, auth, backups, devices, docs, health, logs, notifications, reports, restores, tenants, users, websocket, zones, wechat
+from app.api.endpoints import alarms, auth, backups, devices, docs, health, logs, notifications, pending_devices, reports, restores, tenants, users, websocket, zones, wechat
 
 api_router = APIRouter()
 
@@ -14,6 +14,7 @@ api_router.include_router(tenants.router, prefix="/tenants", tags=["租户"])
 api_router.include_router(alarms.router, prefix="/alarms", tags=["告警"])
 api_router.include_router(devices.router, prefix="/devices", tags=["设备"])
 api_router.include_router(zones.router, prefix="/zones", tags=["分区"])
+api_router.include_router(pending_devices.router, prefix="/pending-devices", tags=["待注册设备"])
 api_router.include_router(reports.router, prefix="/reports", tags=["报表"])
 api_router.include_router(logs.router, prefix="/logs", tags=["操作日志"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["通知"])

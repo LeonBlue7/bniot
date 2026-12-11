@@ -275,4 +275,41 @@ describe('Auth Store', () => {
       expect(store.user).toBeNull()
     })
   })
+
+  describe('系统管理员', () => {
+    it('is_system_admin 为 true 时 isSystemAdmin 为 true', () => {
+      const store = useAuthStore()
+      store.user = {
+        id: 1,
+        username: 'admin',
+        role: 'admin',
+        tenant_id: 1,
+        is_active: true,
+        is_system_admin: true,
+        created_at: '2024-01-01'
+      }
+      expect(store.isSystemAdmin).toBe(true)
+      expect(store.isAdmin).toBe(true)
+    })
+
+    it('普通租户管理员 isSystemAdmin 为 false', () => {
+      const store = useAuthStore()
+      store.user = {
+        id: 2,
+        username: 'jdzdx',
+        role: 'admin',
+        tenant_id: 2,
+        is_active: true,
+        is_system_admin: false,
+        created_at: '2024-01-01'
+      }
+      expect(store.isSystemAdmin).toBe(false)
+      expect(store.isAdmin).toBe(true)
+    })
+
+    it('未登录时 isSystemAdmin 为 false', () => {
+      const store = useAuthStore()
+      expect(store.isSystemAdmin).toBe(false)
+    })
+  })
 })

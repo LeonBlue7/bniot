@@ -1,0 +1,1 @@
+import{c as e}from"./auth-CRsVx8Zd.js";var t={async list(){return(await e.get(`/tenants`)).data},async getCurrent(){return(await e.get(`/tenants/me`)).data},async create(t){return(await e.post(`/tenants`,t)).data}};export{t};

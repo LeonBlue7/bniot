@@ -19,6 +19,8 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => !!token.value)
   const userRole = computed(() => user.value?.role || null)
   const isAdmin = computed(() => user.value?.role === 'admin')
+  // 系统管理员：跨租户可见
+  const isSystemAdmin = computed(() => user.value?.is_system_admin === true)
 
   // 登录
   async function login(credentials: LoginRequest): Promise<boolean> {
@@ -75,6 +77,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     userRole,
     isAdmin,
+    isSystemAdmin,
     // 方法
     login,
     logout,

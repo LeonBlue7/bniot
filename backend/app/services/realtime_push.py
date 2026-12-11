@@ -24,7 +24,9 @@ class RealtimeDataPushService:
     def __init__(self):
         self.manager = get_connection_manager()
 
-    async def push_device_data(self, device_id: str, tenant_id: int, data: dict[str, Any]):
+    async def push_device_data(
+        self, device_id: str, tenant_id: int, data: dict[str, Any], db: Any | None = None
+    ):
         """
         推送设备实时数据
 
@@ -32,6 +34,7 @@ class RealtimeDataPushService:
             device_id: 设备 ID
             tenant_id: 租户 ID
             data: 设备数据
+            db: 数据库会话（可选，用于跨租户可见性判断）
         """
         message = {
             "type": "device_data",
@@ -49,10 +52,12 @@ class RealtimeDataPushService:
             "timestamp": datetime.now(UTC).isoformat()
         }
 
-        await self.manager.push_device_data(device_id, tenant_id, message)
+        await self.manager.push_device_data(device_id, tenant_id, message, db=db)
         logger.debug(f"推送设备数据: device_id={device_id}")
 
-    async def push_device_status(self, device_id: str, tenant_id: int, is_online: bool):
+    async def push_device_status(
+        self, device_id: str, tenant_id: int, is_online: bool, db: Any | None = None
+    ):
         """
         推送设备状态变化
 
@@ -60,6 +65,7 @@ class RealtimeDataPushService:
             device_id: 设备 ID
             tenant_id: 租户 ID
             is_online: 是否在线
+            db: 数据库会话（可选，用于跨租户可见性判断）
         """
         message = {
             "type": "device_status",
@@ -70,16 +76,17 @@ class RealtimeDataPushService:
             }
         }
 
-        await self.manager.push_device_status(device_id, tenant_id, is_online)
+        await self.manager.push_device_status(device_id, tenant_id, is_online, db=db)
         logger.info(f"推送设备状态: device_id={device_id}, is_online={is_online}")
 
-    async def push_alarm(self, tenant_id: int, alarm_data: dict[str, Any]):
+    async def push_alarm(self, tenant_id: int, alarm_data: dict[str, Any], db: Any | None = None):
         """
         推送告警通知
 
         Args:
             tenant_id: 租户 ID
             alarm_data: 告警数据
+            db: 数据库会话（可选，用于跨租户可见性判断）
         """
         message = {
             "type": "alarm",
@@ -87,7 +94,7 @@ class RealtimeDataPushService:
             "timestamp": datetime.now(UTC).isoformat()
         }
 
-        await self.manager.push_alarm(tenant_id, message)
+        await self.manager.push_alarm(tenant_id, message, db=db)
         logger.info(f"推送告警: tenant_id={tenant_id}, type={alarm_data.get('type')}")
 
 

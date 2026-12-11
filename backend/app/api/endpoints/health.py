@@ -318,6 +318,8 @@ async def diagnose_devices(
 ):
     """
     设备诊断（需管理员权限）
+
+    只统计当前用户可见的设备（与设备可见性规则一致）；系统管理员统计全部。
     """
     if current_user.role != "admin":
         from fastapi import HTTPException, status
@@ -328,6 +330,15 @@ async def diagnose_devices(
 
     from sqlalchemy import func, select
     from app.models import Device, Alarm
+    from app.services.device_permission import DevicePermissionService
+
+    permission = DevicePermissionService(db)
+    device_conditions = await permission.conditions(current_user)
+    if current_user.is_system_admin:
+        alarm_conditions = []
+    else:
+        visible_device_ids = await permission.visible_device_ids_subquery(current_user)
+        alarm_conditions = [Alarm.device_id.in_(visible_device_ids)]
 
     diagnostics = {}
 
@@ -338,7 +349,7 @@ async def diagnose_devices(
                 func.count(Device.id).label("total"),
                 func.count(Device.id).filter(Device.is_online == True).label("online"),
                 func.count(Device.id).filter(Device.is_online == False).label("offline"),
-            )
+            ).where(*device_conditions)
         )
         stats = result.one()
         diagnostics["device_stats"] = {
@@ -353,7 +364,7 @@ async def diagnose_devices(
             select(
                 func.count(Alarm.id).label("total"),
                 func.count(Alarm.id).filter(Alarm.is_resolved == False).label("unresolved"),
-            )
+            ).where(*alarm_conditions)
         )
         alarm_stats = result.one()
         diagnostics["alarm_stats"] = {
@@ -364,7 +375,7 @@ async def diagnose_devices(
         # 离线设备列表
         result = await db.execute(
             select(Device.device_id, Device.name, Device.last_seen_at)
-            .where(Device.is_online == False)
+            .where(Device.is_online == False, *device_conditions)
             .order_by(Device.last_seen_at.desc())
             .limit(10)
         )

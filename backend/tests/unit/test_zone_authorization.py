@@ -321,14 +321,16 @@ class TestBatchMoveZone:
 
     @pytest.mark.asyncio
     async def test_operator_can_see_devices_after_batch_move(self, db_session):
-        """测试操作员能看到批量移动后的设备"""
-        tenant = Tenant(name="批量可见租户", code="batch_visible_tenant")
-        db_session.add(tenant)
+        """测试设备移入被授权分区后，跨租户操作员能看到该设备"""
+        owner_tenant = Tenant(name="设备所属租户", code="batch_visible_owner")
+        viewer_tenant = Tenant(name="被授权租户", code="batch_visible_tenant")
+        db_session.add_all([owner_tenant, viewer_tenant])
         await db_session.commit()
-        await db_session.refresh(tenant)
+        await db_session.refresh(owner_tenant)
+        await db_session.refresh(viewer_tenant)
 
         operator = User(
-            tenant_id=tenant.id,
+            tenant_id=viewer_tenant.id,
             username="batch_visible_op",
             password_hash="hash",
             role="operator",
@@ -337,27 +339,29 @@ class TestBatchMoveZone:
         db_session.add(operator)
         await db_session.commit()
 
-        # 创建目标分区并授权
-        target_zone = Zone(tenant_id=tenant.id, name="目标分区")
-        db_session.add(target_zone)
+        # 设备所属租户创建分区，并把目标分区授权给操作员所在租户
+        other_zone = Zone(tenant_id=owner_tenant.id, name="原分区")
+        target_zone = Zone(tenant_id=owner_tenant.id, name="目标分区")
+        db_session.add_all([other_zone, target_zone])
         await db_session.commit()
+        await db_session.refresh(other_zone)
         await db_session.refresh(target_zone)
 
-        zt = ZoneTenant(zone_id=target_zone.id, tenant_id=tenant.id)
+        zt = ZoneTenant(zone_id=target_zone.id, tenant_id=viewer_tenant.id)
         db_session.add(zt)
         await db_session.commit()
 
-        # 创建未分区设备
+        # 设备初始在未授权分区
         device = Device(
-            tenant_id=tenant.id,
+            tenant_id=owner_tenant.id,
             device_id="IMEI_BATCH_VISIBLE",
             name="待移动设备",
-            zone_id=None
+            zone_id=other_zone.id
         )
         db_session.add(device)
         await db_session.commit()
 
-        # 操作员初始看不到未分区设备
+        # 操作员初始看不到设备（既非本租户，也不在被授权分区）
         service = DevicePermissionService(db_session)
         visible_devices = await service.get_visible_devices(operator)
         assert len(visible_devices) == 0
@@ -609,11 +613,11 @@ class TestZoneAPIEndpoints:
         db_session.add(device)
         await db_session.commit()
 
-        # tenant2 操作员能看到分区（但看不到设备，因为租户隔离）
+        # tenant2 操作员能看到被授权分区内的设备（跨租户可见）
         service = DevicePermissionService(db_session)
         visible_devices = await service.get_visible_devices(operator2)
-        # 设备属于 tenant1，租户隔离生效
-        assert len(visible_devices) == 0
+        assert len(visible_devices) == 1
+        assert visible_devices[0].device_id == "IMEI_API_SHARED"
 
         # tenant1 管理员能看到设备
         visible_devices = await service.get_visible_devices(admin1)

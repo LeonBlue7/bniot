@@ -44,19 +44,29 @@ async def ensure_admin_user(db: AsyncSession, tenant_id: int) -> User:
     user = result.scalar_one_or_none()
 
     if user:
+        # 兼容旧数据：系统内还没有系统管理员时，默认租户的管理员自动成为系统管理员
+        if not user.is_system_admin and user.tenant_id == tenant_id:
+            existing_sysadmin = await db.execute(
+                select(User).where(User.is_system_admin.is_(True))
+            )
+            if not existing_sysadmin.scalars().first():
+                user.is_system_admin = True
+                await db.commit()
+                logger.info(f"默认管理员已设为系统管理员: {user.username} (ID: {user.id})")
         logger.info(f"管理员用户已存在: {user.username} (ID: {user.id})")
         return user
 
     # 获取密码（优先从环境变量，否则使用默认密码）
     default_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "admin123")
 
-    # 创建管理员用户
+    # 创建管理员用户（默认租户的管理员即系统管理员）
     password_hash = pwd_context.hash(default_password)
     user = User(
         tenant_id=tenant_id,
         username="admin",
         password_hash=password_hash,
         role="admin",
+        is_system_admin=True,
         is_active=True
     )
     db.add(user)

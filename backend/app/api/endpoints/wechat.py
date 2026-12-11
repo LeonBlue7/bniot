@@ -3,7 +3,6 @@
 提供微信登录功能
 """
 import logging
-import random
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,16 +19,11 @@ from app.schemas import (
     WechatUnbindResponse,
     UserResponse,
 )
-from app.services.auth import create_access_token, get_current_user, get_password_hash
+from app.services.auth import create_access_token, get_current_user
 from app.services.wechat import get_wechat_openid_async
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-
-
-# 默认租户 ID（微信用户首次登录时使用的租户）
-# 注意：实际生产环境中应该根据业务需求调整
-DEFAULT_WECHAT_TENANT_ID = 1
 
 
 @router.post("/login", response_model=WechatLoginResponse)
@@ -42,9 +36,12 @@ async def wechat_login(
 
     流程:
     1. 使用 code 调用微信 API 获取 openid
-    2. 根据 openid 查找用户
-    3. 如果用户存在，返回 token
-    4. 如果用户不存在，自动创建新用户并返回 token
+    2. 根据 openid 查找已绑定微信的用户
+    3. 如果用户存在且已启用，返回 token
+    4. 如果用户不存在（未开通），返回 403：不自动创建用户
+
+    未开通的用户需由管理员先在对应租户下创建账号，再由用户在"个人中心"绑定微信。
+    （2026-12-11 起不再自动建档：自动创建的用户落在默认租户下，看不到任何设备。）
 
     Args:
         request: 包含微信 code 的请求
@@ -86,35 +83,12 @@ async def wechat_login(
 
         logger.info(f"WeChat user login: {user.username}, openid: {openid[:8]}***")
     else:
-        # 新用户，自动创建
-        # 生成用户名（使用 openid 前缀）
-        username = f"wechat_{openid[:12]}"
-
-        # 检查用户名是否已存在（防止冲突）
-        existing = await db.execute(
-            select(User).where(User.username == username)
+        # 未开通的微信用户：不自动建档
+        logger.warning(f"未开通的微信用户尝试登录: openid={openid[:8]}***")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="账号未开通，请联系管理员开通后绑定微信"
         )
-        if existing.scalar_one_or_none():
-            # 如果冲突，添加随机后缀
-            username = f"wechat_{openid[:8]}_{random.randint(1000, 9999)}"
-
-        # 创建新用户
-        # 微信专用用户无密码，只能通过微信登录
-        user = User(
-            tenant_id=DEFAULT_WECHAT_TENANT_ID,
-            username=username,
-            password_hash=get_password_hash(""),  # 空密码，仅支持微信登录
-            role="viewer",
-            is_active=True,
-            wechat_openid=openid,
-            last_login_at=datetime.now(UTC)
-        )
-        db.add(user)
-        await db.commit()
-        await db.refresh(user)
-
-        is_new_user = True
-        logger.info(f"New WeChat user created: {user.username}, openid: {openid[:8]}***")
 
     # 创建 JWT token
     access_token = create_access_token(

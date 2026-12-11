@@ -1,16 +1,21 @@
 """
-设备权限服务
-实现基于分区授权的设备访问控制
+设备可见性服务
 
-权限规则：
-- 系统管理员（admin）：可以看到租户内所有设备
-- 观察员/操作员：只能看到所属租户关联分区内的设备
-- 未分区的设备：仅管理员可见
+系统内唯一的设备可见性规则，所有查询设备的接口都应通过本服务构造过滤条件：
+
+- 系统管理员（is_system_admin）：可以看到全部设备
+- 其他用户：本租户的设备 + 被授权给本租户的分区的设备
+- 禁用用户：无权访问任何设备
+
+操作（修改、删除、控制、设参）比查看更严格：跨租户授权只用于查看，
+被授权租户只能读其他租户的设备，不能操作；系统管理员不限。
 """
-from sqlalchemy import and_, select
+from sqlalchemy import Select, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.models import Device, User
+from app.models.models import ZoneTenant
 
 
 class DevicePermissionService:
@@ -19,51 +24,65 @@ class DevicePermissionService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def get_visible_devices(self, user: User) -> list[Device]:
-        """
-        获取用户可见的设备列表
-
-        Args:
-            user: 当前用户
-
-        Returns:
-            list[Device]: 用户可见的设备列表
-        """
-        from app.models.models import ZoneTenant
-
-        # 禁用用户无权限
+    async def authorized_zone_ids(self, user: User) -> list[int]:
+        """获取用户租户被授权的分区ID列表"""
         if not user.is_active:
             return []
 
-        # 管理员可以看到租户内所有设备
-        if user.role == "admin":
-            result = await self.db.execute(
-                select(Device).where(Device.tenant_id == user.tenant_id)
-            )
-            return list(result.scalars().all())
-
-        # 操作员和观察员：只能看到已授权分区内的设备
-        # 查询用户租户被授权的分区ID列表
-        authorized_zones_result = await self.db.execute(
-            select(ZoneTenant.zone_id).where(
-                ZoneTenant.tenant_id == user.tenant_id
-            )
+        result = await self.db.execute(
+            select(ZoneTenant.zone_id).where(ZoneTenant.tenant_id == user.tenant_id)
         )
-        authorized_zone_ids = [row[0] for row in authorized_zones_result.all()]
+        return [row[0] for row in result.all()]
 
-        if not authorized_zone_ids:
-            # 没有任何授权分区，返回空列表
+    async def conditions(self, user: User) -> list[ColumnElement[bool]]:
+        """
+        返回用于过滤 Device 的 SQL 条件。
+
+        空列表表示不需要过滤（系统管理员）。
+        """
+        if not user.is_active:
+            return [false()]
+
+        if user.is_system_admin:
             return []
 
-        # 查询这些分区内的设备
+        own_tenant = Device.tenant_id == user.tenant_id
+        zone_ids = await self.authorized_zone_ids(user)
+        if not zone_ids:
+            return [own_tenant]
+
+        return [or_(own_tenant, Device.zone_id.in_(zone_ids))]
+
+    async def visible_device_ids_subquery(self, user: User) -> Select:
+        """可见设备的 IMEI 子查询，用于告警、时序数据等关联过滤"""
+        conditions = await self.conditions(user)
+        return select(Device.device_id).where(*conditions)
+
+    async def writable_conditions(self, user: User) -> list[ColumnElement[bool]]:
+        """
+        返回可操作设备的 SQL 条件（修改、删除、控制、设参）。
+
+        跨租户授权只用于查看：被授权租户不能操作其他租户的设备。
+        系统管理员不限；其他用户仅限本租户设备。
+        """
+        if not user.is_active:
+            return [false()]
+        if user.is_system_admin:
+            return []
+        return [Device.tenant_id == user.tenant_id]
+
+    async def can_write_device(self, user: User, device_id: int) -> bool:
+        """检查用户是否有权操作指定设备（数据库主键）"""
+        conditions = await self.writable_conditions(user)
         result = await self.db.execute(
-            select(Device).where(
-                and_(
-                    Device.tenant_id == user.tenant_id,
-                    Device.zone_id.in_(authorized_zone_ids)
-                )
-            )
+            select(Device.id).where(Device.id == device_id, *conditions)
         )
+        return result.scalar_one_or_none() is not None
+
+    async def get_visible_devices(self, user: User) -> list[Device]:
+        """获取用户可见的设备列表"""
+        conditions = await self.conditions(user)
+        result = await self.db.execute(select(Device).where(*conditions))
         return list(result.scalars().all())
 
     async def can_access_device(self, user: User, device_id: int) -> bool:
@@ -73,45 +92,23 @@ class DevicePermissionService:
         Args:
             user: 当前用户
             device_id: 设备ID（数据库主键）
-
-        Returns:
-            bool: 是否有权访问
         """
-        from app.models.models import ZoneTenant
-
-        # 禁用用户无权限
-        if not user.is_active:
-            return False
-
-        # 查询设备
+        conditions = await self.conditions(user)
         result = await self.db.execute(
-            select(Device).where(Device.id == device_id)
+            select(Device.id).where(Device.id == device_id, *conditions)
         )
-        device = result.scalar_one_or_none()
+        return result.scalar_one_or_none() is not None
 
-        if not device:
-            return False
+    async def can_access_device_by_imei(self, user: User, device_id: str) -> bool:
+        """
+        检查用户是否有权访问指定 IMEI 的设备
 
-        # 租户隔离：设备必须属于用户所在租户
-        if device.tenant_id != user.tenant_id:
-            return False
-
-        # 管理员可以访问租户内任何设备
-        if user.role == "admin":
-            return True
-
-        # 操作员和观察员：只能访问已授权分区内的设备
-        if device.zone_id is None:
-            # 未分区设备，非管理员无法访问
-            return False
-
-        # 检查分区是否授权给用户租户
-        authorized_result = await self.db.execute(
-            select(ZoneTenant).where(
-                and_(
-                    ZoneTenant.zone_id == device.zone_id,
-                    ZoneTenant.tenant_id == user.tenant_id
-                )
-            )
+        Args:
+            user: 当前用户
+            device_id: 设备IMEI号
+        """
+        conditions = await self.conditions(user)
+        result = await self.db.execute(
+            select(Device.id).where(Device.device_id == device_id, *conditions)
         )
-        return authorized_result.scalar_one_or_none() is not None
+        return result.scalar_one_or_none() is not None

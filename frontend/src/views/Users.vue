@@ -23,6 +23,15 @@
             <a-tag :color="getRoleColor(record.role)">
               {{ getRoleText(record.role) }}
             </a-tag>
+            <a-tag
+              v-if="record.is_system_admin"
+              color="gold"
+            >
+              系统管理员
+            </a-tag>
+          </template>
+          <template v-else-if="column.key === 'tenant'">
+            {{ getTenantName(record.tenant_id) }}
           </template>
           <template v-else-if="column.key === 'is_active'">
             <a-tag :color="record.is_active ? 'green' : 'red'">
@@ -88,6 +97,23 @@
             </a-select-option>
           </a-select>
         </a-form-item>
+        <a-form-item
+          v-if="authStore.isSystemAdmin"
+          label="所属租户"
+        >
+          <a-select
+            v-model:value="createForm.tenant_id"
+            placeholder="请选择租户"
+          >
+            <a-select-option
+              v-for="tenant in tenants"
+              :key="tenant.id"
+              :value="tenant.id"
+            >
+              {{ tenant.name }} ({{ tenant.code }})
+            </a-select-option>
+          </a-select>
+        </a-form-item>
       </a-form>
     </a-modal>
 
@@ -129,10 +155,15 @@ import { message } from 'ant-design-vue'
 import { PlusOutlined } from '@ant-design/icons-vue'
 import dayjs from 'dayjs'
 import { userApi } from '@/api'
+import { tenantApi, type Tenant } from '@/api/tenants'
+import { useAuthStore } from '@/stores/auth'
 import type { User } from '@/types'
 import type { TableProps } from 'ant-design-vue'
 
+const authStore = useAuthStore()
+
 const users = ref<User[]>([])
+const tenants = ref<Tenant[]>([])
 const loading = ref(false)
 const createLoading = ref(false)
 const editLoading = ref(false)
@@ -142,7 +173,8 @@ const createModalVisible = ref(false)
 const createForm = reactive({
   username: '',
   password: '',
-  role: 'viewer' as 'admin' | 'operator' | 'viewer'
+  role: 'viewer' as 'admin' | 'operator' | 'viewer',
+  tenant_id: undefined as number | undefined
 })
 
 // 编辑弹窗
@@ -157,6 +189,7 @@ const editUserId = ref<number>(0)
 const columns: TableProps['columns'] = [
   { title: '用户名', dataIndex: 'username', key: 'username' },
   { title: '角色', dataIndex: 'role', key: 'role' },
+  { title: '所属租户', dataIndex: 'tenant_id', key: 'tenant' },
   { title: '状态', dataIndex: 'is_active', key: 'is_active' },
   { title: '创建时间', dataIndex: 'created_at', key: 'created_at' },
   { title: '操作', key: 'action', width: 150 }
@@ -164,7 +197,23 @@ const columns: TableProps['columns'] = [
 
 onMounted(() => {
   fetchUsers()
+  fetchTenants()
 })
+
+async function fetchTenants() {
+  try {
+    // 系统管理员拿到全部租户；租户管理员只拿到本租户
+    tenants.value = await tenantApi.list()
+  } catch (err: unknown) {
+    console.error('获取租户列表失败:', err)
+    tenants.value = []
+  }
+}
+
+function getTenantName(tenantId: number): string {
+  const tenant = tenants.value.find(t => t.id === tenantId)
+  return tenant?.name || `租户 ${tenantId}`
+}
 
 async function fetchUsers() {
   loading.value = true
@@ -205,6 +254,7 @@ function showCreateModal() {
   createForm.username = ''
   createForm.password = ''
   createForm.role = 'viewer'
+  createForm.tenant_id = authStore.user?.tenant_id
   createModalVisible.value = true
 }
 
@@ -214,12 +264,19 @@ async function handleCreate() {
     return
   }
 
+  if (authStore.isSystemAdmin && !createForm.tenant_id) {
+    message.error('请选择所属租户')
+    return
+  }
+
   createLoading.value = true
   try {
     await userApi.create({
       username: createForm.username,
       password: createForm.password,
-      role: createForm.role
+      role: createForm.role,
+      // 只有系统管理员可以指定租户
+      ...(authStore.isSystemAdmin ? { tenant_id: createForm.tenant_id } : {})
     })
     message.success('用户创建成功')
     createModalVisible.value = false

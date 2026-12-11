@@ -8,6 +8,8 @@ export interface UserCreateAPI {
   username: string
   password: string
   role: 'admin' | 'operator' | 'viewer'
+  // 系统管理员可指定租户；普通管理员忽略（固定为本租户）
+  tenant_id?: number
 }
 
 export interface UserUpdateAPI {

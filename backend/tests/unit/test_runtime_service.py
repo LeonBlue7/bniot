@@ -115,7 +115,7 @@ class TestCalculateRuntime:
     async def test_calculate_runtime_with_data(self, db_session, setup_runtime_data):
         """测试有 airstate 数据时的运行时间计算"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         # 计算一天内的运行时间
         start_time = data["base_time"]
@@ -137,7 +137,7 @@ class TestCalculateRuntime:
     async def test_calculate_runtime_no_airstate(self, db_session, setup_runtime_data):
         """测试不支持 airstate 的设备返回 None"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         runtime = await service.calculate_runtime(
             "IMEI_NO_AIRSTATE",
@@ -152,7 +152,7 @@ class TestCalculateRuntime:
     async def test_calculate_runtime_empty_period(self, db_session, setup_runtime_data):
         """测试时间段内无数据时返回 0"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         # 使用一个没有任何数据的时间段（很久以前）
         start_time = datetime(2020, 1, 1, tzinfo=UTC)
@@ -198,7 +198,7 @@ class TestCalculateRuntime:
         db_session.add(runtime_data)
         await db_session.commit()
 
-        service = RuntimeService(db_session, tenant_id=tenant.id)
+        service = RuntimeService(db_session)
 
         # 传入 last_seen_at 参数，设备在线时假设仍在运行
         runtime = await service.calculate_runtime(
@@ -221,7 +221,7 @@ class TestTodayMonthRuntime:
     async def test_get_today_runtime(self, db_session, setup_runtime_data):
         """测试当天运行时间"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         runtime = await service.get_today_runtime("IMEI_RUNTIME")
 
@@ -232,7 +232,7 @@ class TestTodayMonthRuntime:
     async def test_get_today_runtime_no_airstate(self, db_session, setup_runtime_data):
         """测试不支持的设备当天运行时间返回 None"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         runtime = await service.get_today_runtime("IMEI_NO_AIRSTATE")
 
@@ -242,7 +242,7 @@ class TestTodayMonthRuntime:
     async def test_get_month_runtime(self, db_session, setup_runtime_data):
         """测试当月运行时间"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         runtime = await service.get_month_runtime("IMEI_RUNTIME")
 
@@ -253,7 +253,7 @@ class TestTodayMonthRuntime:
     async def test_get_month_runtime_no_airstate(self, db_session, setup_runtime_data):
         """测试不支持的设备当月运行时间返回 None"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         runtime = await service.get_month_runtime("IMEI_NO_AIRSTATE")
 
@@ -267,7 +267,7 @@ class TestRuntimeEvents:
     async def test_get_runtime_events_supported(self, db_session, setup_runtime_data):
         """测试支持的设备返回事件列表"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         result = await service.get_runtime_events("IMEI_RUNTIME")
 
@@ -282,7 +282,7 @@ class TestRuntimeEvents:
     async def test_get_runtime_events_not_supported(self, db_session, setup_runtime_data):
         """测试不支持的设备返回提示消息"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         result = await service.get_runtime_events("IMEI_NO_AIRSTATE")
 
@@ -295,7 +295,7 @@ class TestRuntimeEvents:
     async def test_get_runtime_events_pagination(self, db_session, setup_runtime_data):
         """测试分页功能"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         # 第一页
         result = await service.get_runtime_events("IMEI_RUNTIME", page=1, page_size=2)
@@ -311,7 +311,7 @@ class TestRuntimeEvents:
     async def test_events_have_correct_structure(self, db_session, setup_runtime_data):
         """测试事件记录的数据结构"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         result = await service.get_runtime_events("IMEI_RUNTIME")
 
@@ -333,7 +333,7 @@ class TestSupportsRuntime:
     async def test_supports_runtime_true(self, db_session, setup_runtime_data):
         """测试支持 airstate 的设备返回 True"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         supported = await service.supports_runtime("IMEI_RUNTIME")
 
@@ -343,7 +343,7 @@ class TestSupportsRuntime:
     async def test_supports_runtime_false(self, db_session, setup_runtime_data):
         """测试不支持 airstate 的设备返回 False"""
         data = setup_runtime_data
-        service = RuntimeService(db_session, tenant_id=data["tenant"].id)
+        service = RuntimeService(db_session)
 
         supported = await service.supports_runtime("IMEI_NO_AIRSTATE")
 
@@ -357,7 +357,7 @@ class TestSupportsRuntime:
         db_session.add(tenant)
         await db_session.commit()
 
-        service = RuntimeService(db_session, tenant_id=tenant.id)
+        service = RuntimeService(db_session)
 
         supported = await service.supports_runtime("IMEI_NOTEXIST")
 
@@ -395,7 +395,7 @@ class TestRuntimeEdgeCases:
             db_session.add(runtime_data)
         await db_session.commit()
 
-        service = RuntimeService(db_session, tenant_id=tenant.id)
+        service = RuntimeService(db_session)
 
         runtime = await service.calculate_runtime(
             "IMEI_ONLY_OFF",
@@ -437,7 +437,7 @@ class TestRuntimeEdgeCases:
             db_session.add(runtime_data)
         await db_session.commit()
 
-        service = RuntimeService(db_session, tenant_id=tenant.id)
+        service = RuntimeService(db_session)
 
         # 传入 last_seen_at 参数，设备在线时假设仍在运行
         runtime = await service.calculate_runtime(

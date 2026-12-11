@@ -1,15 +1,12 @@
 """
-测试设备权限管理
-需求：未分区的设备，新建的观察员和操作员不应该能看到设备，
-只有先分区，再将分区关联到租户（用户）时才能看得到。
+测试设备可见性规则（系统内唯一的设备可见性规则）
 
-权限规则：
-- 系统管理员（admin）：可以看到租户内所有设备
-- 观察员/操作员：只能看到所属租户关联分区内的设备
-- 未分区的设备：仅管理员可见
+规则：
+- 系统管理员（is_system_admin）：可以看到全部设备
+- 其他用户：本租户的设备 + 被授权给本租户的分区的设备
+- 禁用用户：无权访问任何设备
 """
 import pytest
-from datetime import datetime, UTC
 from sqlalchemy import select
 
 from app.models import Tenant, User, Device, Zone
@@ -21,16 +18,29 @@ class TestDevicePermissionService:
     """测试设备权限服务"""
 
     async def _create_test_data(self, db_session):
-        """辅助方法：设置测试数据"""
-        # 创建租户
-        tenant1 = Tenant(name="租户1", code="tenant1_perm")
-        tenant2 = Tenant(name="租户2", code="tenant2_perm")
-        db_session.add_all([tenant1, tenant2])
+        """辅助方法：设置测试数据
+
+        租户 default：系统管理员
+        租户 tenant1：景德镇，zone1（已授权给 tenant1）、zone2（未授权）
+        租户 tenant2：上饶，zone3（已授权给 tenant1，即跨租户共享）
+        """
+        tenant_default = Tenant(name="默认租户", code="default_perm")
+        tenant1 = Tenant(name="景德镇电信", code="tenant1_perm")
+        tenant2 = Tenant(name="上饶电信", code="tenant2_perm")
+        db_session.add_all([tenant_default, tenant1, tenant2])
         await db_session.commit()
+        await db_session.refresh(tenant_default)
         await db_session.refresh(tenant1)
         await db_session.refresh(tenant2)
 
-        # 创建用户
+        sysadmin = User(
+            tenant_id=tenant_default.id,
+            username="sysadmin_perm",
+            password_hash="hash",
+            role="admin",
+            is_active=True,
+            is_system_admin=True
+        )
         admin1 = User(
             tenant_id=tenant1.id,
             username="admin1_perm",
@@ -52,410 +62,200 @@ class TestDevicePermissionService:
             role="viewer",
             is_active=True
         )
-        db_session.add_all([admin1, operator1, viewer1])
-        await db_session.commit()
-        await db_session.refresh(admin1)
-        await db_session.refresh(operator1)
-        await db_session.refresh(viewer1)
-
-        # 创建分区（属于tenant1）
-        zone1 = Zone(
-            tenant_id=tenant1.id,
-            name="分区1",
-            description="已授权分区"
+        operator2 = User(
+            tenant_id=tenant2.id,
+            username="operator2_perm",
+            password_hash="hash",
+            role="operator",
+            is_active=True
         )
-        zone2 = Zone(
-            tenant_id=tenant1.id,
-            name="分区2",
-            description="未授权分区"
-        )
-        db_session.add_all([zone1, zone2])
+        db_session.add_all([sysadmin, admin1, operator1, viewer1, operator2])
         await db_session.commit()
-        await db_session.refresh(zone1)
-        await db_session.refresh(zone2)
+        for u in (sysadmin, admin1, operator1, viewer1, operator2):
+            await db_session.refresh(u)
 
-        # 创建设备
-        # 设备1：已分区且授权给tenant1
+        zone1 = Zone(tenant_id=tenant1.id, name="景德镇分区", description="已授权分区")
+        zone2 = Zone(tenant_id=tenant1.id, name="景德镇分区2", description="未授权分区")
+        zone3 = Zone(tenant_id=tenant2.id, name="上饶分区", description="共享给景德镇")
+        db_session.add_all([zone1, zone2, zone3])
+        await db_session.commit()
+        for z in (zone1, zone2, zone3):
+            await db_session.refresh(z)
+
         device1 = Device(
             tenant_id=tenant1.id,
             device_id="IMEI001_PERM",
             name="已授权分区设备",
             zone_id=zone1.id
         )
-        # 设备2：已分区但未授权给tenant1
         device2 = Device(
             tenant_id=tenant1.id,
             device_id="IMEI002_PERM",
             name="未授权分区设备",
             zone_id=zone2.id
         )
-        # 设备3：未分区
         device3 = Device(
             tenant_id=tenant1.id,
             device_id="IMEI003_PERM",
             name="未分区设备",
             zone_id=None
         )
-        # 设备4：其他租户的设备
         device4 = Device(
             tenant_id=tenant2.id,
             device_id="IMEI004_PERM",
-            name="其他租户设备",
+            name="上饶未分区设备",
             zone_id=None
         )
-        db_session.add_all([device1, device2, device3, device4])
-        await db_session.commit()
-        await db_session.refresh(device1)
-        await db_session.refresh(device2)
-        await db_session.refresh(device3)
-        await db_session.refresh(device4)
-
-        # 创建分区-租户授权关系（zone1授权给tenant1）
-        zone_tenant1 = ZoneTenant(
-            zone_id=zone1.id,
-            tenant_id=tenant1.id
+        device5 = Device(
+            tenant_id=tenant2.id,
+            device_id="IMEI005_PERM",
+            name="上饶共享分区设备",
+            zone_id=zone3.id
         )
-        db_session.add(zone_tenant1)
+        db_session.add_all([device1, device2, device3, device4, device5])
+        await db_session.commit()
+        for d in (device1, device2, device3, device4, device5):
+            await db_session.refresh(d)
+
+        # zone1 授权给 tenant1，zone3 授权给 tenant1（跨租户）和 tenant2
+        db_session.add_all([
+            ZoneTenant(zone_id=zone1.id, tenant_id=tenant1.id),
+            ZoneTenant(zone_id=zone3.id, tenant_id=tenant1.id),
+            ZoneTenant(zone_id=zone3.id, tenant_id=tenant2.id),
+        ])
         await db_session.commit()
 
         return {
+            "tenant_default": tenant_default,
             "tenant1": tenant1,
             "tenant2": tenant2,
+            "sysadmin": sysadmin,
             "admin1": admin1,
             "operator1": operator1,
             "viewer1": viewer1,
+            "operator2": operator2,
             "zone1": zone1,
             "zone2": zone2,
+            "zone3": zone3,
             "device1": device1,
             "device2": device2,
             "device3": device3,
             "device4": device4,
+            "device5": device5,
         }
 
-
     @pytest.mark.asyncio
-    async def test_admin_can_see_all_devices(self, db_session):
-        """测试管理员可以看到所有设备（包括未分区设备）"""
+    async def test_system_admin_sees_all_devices(self, db_session):
+        """系统管理员可以看到全部设备"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        # 管理员查询设备
-        visible_devices = await service.get_visible_devices(data["admin1"])
+        visible_devices = await service.get_visible_devices(data["sysadmin"])
 
-        # 管理员应该能看到tenant1的所有设备
-        assert len(visible_devices) == 3
-        device_ids = [d.device_id for d in visible_devices]
-        assert "IMEI001_PERM" in device_ids  # 已授权分区设备
-        assert "IMEI002_PERM" in device_ids  # 未授权分区设备
-        assert "IMEI003_PERM" in device_ids  # 未分区设备
+        device_ids = {d.device_id for d in visible_devices}
+        assert device_ids == {
+            "IMEI001_PERM", "IMEI002_PERM", "IMEI003_PERM", "IMEI004_PERM", "IMEI005_PERM"
+        }
 
-        # 不应该看到其他租户的设备
+    @pytest.mark.asyncio
+    async def test_system_admin_conditions_are_unrestricted(self, db_session):
+        """系统管理员的查询条件为空（不过滤）"""
+        data = await self._create_test_data(db_session)
+        service = DevicePermissionService(db_session)
+
+        assert await service.conditions(data["sysadmin"]) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("user_key", ["admin1", "operator1", "viewer1"])
+    async def test_tenant_users_see_own_tenant_and_authorized_devices(self, db_session, user_key):
+        """租户内所有角色都能看到本租户设备（含未分区）和被授权分区的设备"""
+        data = await self._create_test_data(db_session)
+        service = DevicePermissionService(db_session)
+
+        visible_devices = await service.get_visible_devices(data[user_key])
+
+        device_ids = {d.device_id for d in visible_devices}
+        # 本租户设备：已授权分区、未授权分区、未分区
+        assert "IMEI001_PERM" in device_ids
+        assert "IMEI002_PERM" in device_ids
+        assert "IMEI003_PERM" in device_ids
+        # 被授权的上饶分区设备
+        assert "IMEI005_PERM" in device_ids
+        # 看不到上饶未分区设备
         assert "IMEI004_PERM" not in device_ids
 
-
     @pytest.mark.asyncio
-    async def test_operator_can_only_see_authorized_zone_devices(self, db_session):
-        """测试操作员只能看到已授权分区内的设备"""
+    async def test_other_tenant_user_sees_only_own_devices(self, db_session):
+        """其他租户用户看不到本租户设备"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        # 操作员查询设备
-        visible_devices = await service.get_visible_devices(data["operator1"])
+        visible_devices = await service.get_visible_devices(data["operator2"])
 
-        # 操作员应该只能看到已授权分区内的设备
-        assert len(visible_devices) == 1
-        device_ids = [d.device_id for d in visible_devices]
-        assert "IMEI001_PERM" in device_ids  # 已授权分区设备
-
-        # 不应该看到未授权分区设备、未分区设备、其他租户设备
-        assert "IMEI002_PERM" not in device_ids  # 未授权分区设备
-        assert "IMEI003_PERM" not in device_ids  # 未分区设备
-        assert "IMEI004_PERM" not in device_ids  # 其他租户设备
-
+        device_ids = {d.device_id for d in visible_devices}
+        assert device_ids == {"IMEI004_PERM", "IMEI005_PERM"}
 
     @pytest.mark.asyncio
-    async def test_viewer_can_only_see_authorized_zone_devices(self, db_session):
-        """测试观察员只能看到已授权分区内的设备"""
+    async def test_conditions_for_tenant_user(self, db_session):
+        """普通用户的查询条件能正确过滤设备"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        # 观察员查询设备
-        visible_devices = await service.get_visible_devices(data["viewer1"])
+        conditions = await service.conditions(data["operator1"])
+        result = await db_session.execute(select(Device.device_id).where(*conditions))
+        device_ids = {row[0] for row in result.all()}
 
-        # 观察员应该只能看到已授权分区内的设备
-        assert len(visible_devices) == 1
-        device_ids = [d.device_id for d in visible_devices]
-        assert "IMEI001_PERM" in device_ids  # 已授权分区设备
-
+        assert device_ids == {"IMEI001_PERM", "IMEI002_PERM", "IMEI003_PERM", "IMEI005_PERM"}
 
     @pytest.mark.asyncio
-    async def test_operator_cannot_see_unassigned_devices(self, db_session):
-        """测试操作员看不到未分区设备"""
+    async def test_visible_device_ids_subquery(self, db_session):
+        """可见设备 IMEI 子查询可用于告警等关联过滤"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        visible_devices = await service.get_visible_devices(data["operator1"])
-        device_ids = [d.device_id for d in visible_devices]
+        subquery = await service.visible_device_ids_subquery(data["operator2"])
+        result = await db_session.execute(select(Device.device_id).where(Device.device_id.in_(subquery)))
+        device_ids = {row[0] for row in result.all()}
 
-        # 未分区设备不应该可见
-        assert "IMEI003_PERM" not in device_ids
-
-
-    @pytest.mark.asyncio
-    async def test_no_zone_tenant_relation_means_no_access(self, db_session):
-        """测试没有分区授权关系时，非管理员看不到任何设备"""
-        # 创建租户和用户
-        tenant = Tenant(name="独立租户", code="isolated_tenant")
-        db_session.add(tenant)
-        await db_session.commit()
-        await db_session.refresh(tenant)
-
-        admin = User(
-            tenant_id=tenant.id,
-            username="isolated_admin",
-            password_hash="hash",
-            role="admin"
-        )
-        operator = User(
-            tenant_id=tenant.id,
-            username="isolated_operator",
-            password_hash="hash",
-            role="operator"
-        )
-        db_session.add_all([admin, operator])
-        await db_session.commit()
-
-        # 创建分区但不授权给tenant
-        zone = Zone(
-            tenant_id=tenant.id,
-            name="未授权分区"
-        )
-        db_session.add(zone)
-        await db_session.commit()
-        await db_session.refresh(zone)
-
-        # 创建设备
-        device_in_zone = Device(
-            tenant_id=tenant.id,
-            device_id="IMEI_ISOLATED_1",
-            name="分区设备",
-            zone_id=zone.id
-        )
-        device_no_zone = Device(
-            tenant_id=tenant.id,
-            device_id="IMEI_ISOLATED_2",
-            name="未分区设备",
-            zone_id=None
-        )
-        db_session.add_all([device_in_zone, device_no_zone])
-        await db_session.commit()
-
-        service = DevicePermissionService(db_session)
-
-        # 管理员应该能看到所有设备
-        admin_devices = await service.get_visible_devices(admin)
-        assert len(admin_devices) == 2
-
-        # 操作员没有分区授权，应该看不到任何设备
-        operator_devices = await service.get_visible_devices(operator)
-        assert len(operator_devices) == 0
-
+        assert device_ids == {"IMEI004_PERM", "IMEI005_PERM"}
 
     @pytest.mark.asyncio
-    async def test_multiple_zone_tenant_relations(self, db_session):
-        """测试多个分区授权给同一租户"""
-        tenant = Tenant(name="多分区租户", code="multi_zone_tenant")
-        db_session.add(tenant)
-        await db_session.commit()
-        await db_session.refresh(tenant)
-
-        operator = User(
-            tenant_id=tenant.id,
-            username="multi_operator",
-            password_hash="hash",
-            role="operator"
-        )
-        db_session.add(operator)
-        await db_session.commit()
-
-        # 创建多个分区
-        zone1 = Zone(
-            tenant_id=tenant.id,
-            name="分区A"
-        )
-        zone2 = Zone(
-            tenant_id=tenant.id,
-            name="分区B"
-        )
-        zone3 = Zone(
-            tenant_id=tenant.id,
-            name="分区C"  # 未授权
-        )
-        db_session.add_all([zone1, zone2, zone3])
-        await db_session.commit()
-        await db_session.refresh(zone1)
-        await db_session.refresh(zone2)
-        await db_session.refresh(zone3)
-
-        # 创建设备
-        device1 = Device(
-            tenant_id=tenant.id,
-            device_id="IMEI_MULTI_1",
-            name="设备A",
-            zone_id=zone1.id
-        )
-        device2 = Device(
-            tenant_id=tenant.id,
-            device_id="IMEI_MULTI_2",
-            name="设备B",
-            zone_id=zone2.id
-        )
-        device3 = Device(
-            tenant_id=tenant.id,
-            device_id="IMEI_MULTI_3",
-            name="设备C",
-            zone_id=zone3.id
-        )
-        db_session.add_all([device1, device2, device3])
-        await db_session.commit()
-
-        # 授权zone1和zone2给tenant
-        zt1 = ZoneTenant(zone_id=zone1.id, tenant_id=tenant.id)
-        zt2 = ZoneTenant(zone_id=zone2.id, tenant_id=tenant.id)
-        db_session.add_all([zt1, zt2])
-        await db_session.commit()
-
-        service = DevicePermissionService(db_session)
-
-        # 操作员应该能看到授权分区内的设备
-        visible_devices = await service.get_visible_devices(operator)
-        assert len(visible_devices) == 2
-        device_ids = [d.device_id for d in visible_devices]
-        assert "IMEI_MULTI_1" in device_ids
-        assert "IMEI_MULTI_2" in device_ids
-        assert "IMEI_MULTI_3" not in device_ids  # 未授权分区
-
-
-    @pytest.mark.asyncio
-    async def test_zone_tenant_cross_authorization(self, db_session):
-        """测试分区可以授权给多个租户"""
-        # 创建两个租户
-        tenant1 = Tenant(name="租户A", code="cross_tenant_a")
-        tenant2 = Tenant(name="租户B", code="cross_tenant_b")
-        db_session.add_all([tenant1, tenant2])
-        await db_session.commit()
-        await db_session.refresh(tenant1)
-        await db_session.refresh(tenant2)
-
-        # 创建用户
-        operator1 = User(
-            tenant_id=tenant1.id,
-            username="cross_op_a",
-            password_hash="hash",
-            role="operator"
-        )
-        operator2 = User(
-            tenant_id=tenant2.id,
-            username="cross_op_b",
-            password_hash="hash",
-            role="operator"
-        )
-        db_session.add_all([operator1, operator2])
-        await db_session.commit()
-
-        # 创建分区（属于tenant1）
-        zone = Zone(
-            tenant_id=tenant1.id,
-            name="共享分区"
-        )
-        db_session.add(zone)
-        await db_session.commit()
-        await db_session.refresh(zone)
-
-        # 创建设备（属于tenant1）
-        device = Device(
-            tenant_id=tenant1.id,
-            device_id="IMEI_CROSS",
-            name="共享分区设备",
-            zone_id=zone.id
-        )
-        db_session.add(device)
-        await db_session.commit()
-
-        # 授权分区给两个租户
-        zt1 = ZoneTenant(zone_id=zone.id, tenant_id=tenant1.id)
-        zt2 = ZoneTenant(zone_id=zone.id, tenant_id=tenant2.id)
-        db_session.add_all([zt1, zt2])
-        await db_session.commit()
-
-        service = DevicePermissionService(db_session)
-
-        # tenant1的操作员可以看到设备
-        devices1 = await service.get_visible_devices(operator1)
-        # 注意：设备属于tenant1，租户隔离生效
-        assert len(devices1) == 1
-
-        # tenant2的操作员可以看到分区，但设备属于tenant1，租户隔离生效
-        devices2 = await service.get_visible_devices(operator2)
-        # 设备不属于tenant2，所以看不到（租户隔离）
-        assert len(devices2) == 0
-
-
-    @pytest.mark.asyncio
-    async def test_check_device_access_for_admin(self, db_session):
-        """测试管理员可以直接访问任何租户内的设备"""
+    async def test_system_admin_can_access_any_device(self, db_session):
+        """系统管理员可以访问任何设备"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        # 管理员应该能访问未分区设备
-        has_access = await service.can_access_device(
-            data["admin1"],
-            data["device3"].id
-        )
-        assert has_access == True
-
-        # 管理员应该能访问未授权分区设备
-        has_access = await service.can_access_device(
-            data["admin1"],
-            data["device2"].id
-        )
-        assert has_access == True
-
+        for key in ("device1", "device2", "device3", "device4", "device5"):
+            assert await service.can_access_device(data["sysadmin"], data[key].id) is True
 
     @pytest.mark.asyncio
-    async def test_check_device_access_for_operator(self, db_session):
-        """测试操作员只能访问已授权分区内的设备"""
+    async def test_tenant_user_device_access(self, db_session):
+        """普通用户只能访问可见设备"""
         data = await self._create_test_data(db_session)
         service = DevicePermissionService(db_session)
 
-        # 操作员应该能访问已授权分区设备
-        has_access = await service.can_access_device(
-            data["operator1"],
-            data["device1"].id
-        )
-        assert has_access == True
+        assert await service.can_access_device(data["operator1"], data["device1"].id) is True
+        assert await service.can_access_device(data["operator1"], data["device3"].id) is True
+        assert await service.can_access_device(data["operator1"], data["device5"].id) is True
+        # 其他租户未授权设备
+        assert await service.can_access_device(data["operator1"], data["device4"].id) is False
 
-        # 操作员不能访问未授权分区设备
-        has_access = await service.can_access_device(
-            data["operator1"],
-            data["device2"].id
-        )
-        assert has_access == False
+    @pytest.mark.asyncio
+    async def test_can_access_device_by_imei(self, db_session):
+        """按 IMEI 判断访问权限（WebSocket 订阅使用）"""
+        data = await self._create_test_data(db_session)
+        service = DevicePermissionService(db_session)
 
-        # 操作员不能访问未分区设备
-        has_access = await service.can_access_device(
-            data["operator1"],
-            data["device3"].id
-        )
-        assert has_access == False
-
+        assert await service.can_access_device_by_imei(data["operator1"], "IMEI001_PERM") is True
+        assert await service.can_access_device_by_imei(data["operator1"], "IMEI004_PERM") is False
+        assert await service.can_access_device_by_imei(data["sysadmin"], "IMEI004_PERM") is True
+        assert await service.can_access_device_by_imei(data["operator1"], "NOT_EXIST") is False
 
     @pytest.mark.asyncio
     async def test_inactive_user_no_device_access(self, db_session):
-        """测试禁用用户无法访问任何设备"""
+        """禁用用户无法访问任何设备"""
         data = await self._create_test_data(db_session)
 
-        # 创建禁用的操作员
         inactive_operator = User(
             tenant_id=data["tenant1"].id,
             username="inactive_perm",
@@ -468,16 +268,11 @@ class TestDevicePermissionService:
 
         service = DevicePermissionService(db_session)
 
-        # 禁用用户不应该能访问任何设备
         visible_devices = await service.get_visible_devices(inactive_operator)
         assert len(visible_devices) == 0
 
-        # 禁用用户不应该能访问特定设备
-        has_access = await service.can_access_device(
-            inactive_operator,
-            data["device1"].id
-        )
-        assert has_access == False
+        assert await service.can_access_device(inactive_operator, data["device1"].id) is False
+        assert await service.can_access_device_by_imei(inactive_operator, "IMEI001_PERM") is False
 
 
 class TestZoneTenantModel:

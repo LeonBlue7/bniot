@@ -25,5 +25,13 @@ export const tenantApi = {
   async getCurrent(): Promise<Tenant> {
     const response = await apiClient.get<Tenant>('/tenants/me')
     return response.data
+  },
+
+  /**
+   * 新增租户（仅系统管理员）
+   */
+  async create(data: { name: string; code: string }): Promise<Tenant> {
+    const response = await apiClient.post<Tenant>('/tenants', data)
+    return response.data
   }
 }

@@ -129,9 +129,12 @@ import {
   TeamOutlined,
   AlertOutlined,
   SettingOutlined,
-  BarChartOutlined
+  BarChartOutlined,
+  CloudUploadOutlined,
+  ApartmentOutlined
 } from '@ant-design/icons-vue'
 import type { MenuProps } from 'ant-design-vue'
+import { pendingDeviceApi } from '@/api/pendingDevices'
 
 const route = useRoute()
 const router = useRouter()
@@ -139,6 +142,21 @@ const authStore = useAuthStore()
 
 const collapsed = ref(false)
 const selectedKeys = ref<string[]>([])
+const pendingCount = ref(0)
+
+// 系统管理员：加载待注册设备数量
+async function refreshPendingCount() {
+  if (!authStore.isSystemAdmin) {
+    pendingCount.value = 0
+    return
+  }
+  try {
+    const result = await pendingDeviceApi.count()
+    pendingCount.value = result.pending
+  } catch {
+    pendingCount.value = 0
+  }
+}
 
 const user = computed(() => authStore.user)
 const userInitial = computed(() => user.value?.username?.charAt(0).toUpperCase() || 'U')
@@ -196,6 +214,29 @@ const menuItems = computed<MenuProps['items']>(() => {
     })
   }
 
+  // 系统管理员才能看到待注册设备和租户管理
+  if (authStore.isSystemAdmin) {
+    items.splice(6, 0,
+      {
+        key: 'PendingDevices',
+        icon: () => h(CloudUploadOutlined),
+        label: () => h('span', [
+          '待注册设备',
+          pendingCount.value > 0
+            ? h('span', { class: 'menu-badge' }, String(pendingCount.value))
+            : null
+        ]),
+        title: '待注册设备'
+      },
+      {
+        key: 'Tenants',
+        icon: () => h(ApartmentOutlined),
+        label: '租户管理',
+        title: '租户管理'
+      }
+    )
+  }
+
   return items
 })
 
@@ -208,6 +249,8 @@ const pageTitle = computed(() => {
     Alarms: '告警中心',
     Reports: '报表分析',
     Users: '用户管理',
+    PendingDevices: '待注册设备',
+    Tenants: '租户管理',
     Settings: '系统设置'
   }
   return titles[route.name as string] || '控制中心'
@@ -220,6 +263,7 @@ watch(
     if (name) {
       selectedKeys.value = [name as string]
     }
+    refreshPendingCount()
   },
   { immediate: true }
 )
@@ -247,6 +291,21 @@ function handleProfile() {
 .main-layout {
   min-height: 100vh;
   background: var(--color-bg-primary);
+}
+
+/* 待注册设备数量角标 */
+.menu-badge {
+  display: inline-block;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 8px;
+  border-radius: 9px;
+  background: #ff4d4f;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
 }
 
 /* 侧边栏样式 */

@@ -155,6 +155,14 @@ class TestDashboardStatsAPI:
         await db_session.commit()
         await db_session.refresh(admin)
 
+        # 告警按可见设备过滤，需先创建设备
+        db_session.add_all([
+            Device(tenant_id=tenant.id, device_id="device_1", name="设备1"),
+            Device(tenant_id=tenant.id, device_id="device_2", name="设备2"),
+            Device(tenant_id=tenant.id, device_id="device_3", name="设备3"),
+        ])
+        await db_session.commit()
+
         # 创建告警
         alarm1 = Alarm(
             tenant_id=tenant.id,

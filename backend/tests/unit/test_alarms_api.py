@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import Alarm, Tenant, User
+from app.models.models import Alarm, Device, Tenant, User
 from app.services.auth import create_access_token, get_password_hash
 
 
@@ -36,6 +36,10 @@ class TestAlarmHandleAPI:
         db_session.add(admin)
         await db_session.commit()
         await db_session.refresh(admin)
+
+        # 告警按可见设备过滤，需先创建设备
+        db_session.add(Device(tenant_id=tenant.id, device_id="test_device_001", name="测试设备001"))
+        await db_session.commit()
 
         # 创建未处理的告警
         alarm = Alarm(
@@ -141,6 +145,10 @@ class TestAlarmHandleAPI:
         await db_session.commit()
         await db_session.refresh(admin)
 
+        # 告警按可见设备过滤，需先创建设备
+        db_session.add(Device(tenant_id=tenant.id, device_id="test_device_002", name="测试设备002"))
+        await db_session.commit()
+
         # 创建已处理的告警
         alarm = Alarm(
             tenant_id=tenant.id,
@@ -206,6 +214,11 @@ class TestAlarmBatchHandleAPI:
         db_session.add(admin)
         await db_session.commit()
         await db_session.refresh(admin)
+
+        # 告警按可见设备过滤，需先创建设备
+        for i in range(3):
+            db_session.add(Device(tenant_id=tenant.id, device_id=f"test_device_{i}", name=f"测试设备{i}"))
+        await db_session.commit()
 
         # 创建多个未处理的告警
         alarms = []
@@ -388,6 +401,10 @@ class TestAlarmListAPI:
         await db_session.commit()
         await db_session.refresh(admin)
 
+        # 告警按可见设备过滤，需先创建设备
+        db_session.add(Device(tenant_id=tenant.id, device_id="test_device_list", name="测试设备"))
+        await db_session.commit()
+
         # 创建告警
         alarm = Alarm(
             tenant_id=tenant.id,
@@ -447,6 +464,13 @@ class TestAlarmListAPI:
         db_session.add(admin)
         await db_session.commit()
         await db_session.refresh(admin)
+
+        # 告警按可见设备过滤，需先创建设备
+        db_session.add_all([
+            Device(tenant_id=tenant.id, device_id="device_unresolved", name="未处理设备"),
+            Device(tenant_id=tenant.id, device_id="device_resolved", name="已处理设备"),
+        ])
+        await db_session.commit()
 
         # 创建不同状态的告警
         alarm_unresolved = Alarm(

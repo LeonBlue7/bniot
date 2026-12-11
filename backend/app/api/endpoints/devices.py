@@ -15,8 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import outerjoin, selectinload
 
 from app.core.database import get_db
-from app.models import Alarm, Device, DeviceData, User, Zone
-from app.models.models import ZoneTenant
+from app.models import Alarm, Device, DeviceData, Tenant, User, Zone
 from app.mqtt import get_mqtt_client
 from app.schemas import (
     BatchControlRequest,
@@ -39,12 +38,26 @@ from app.schemas import (
     SetParamResponse,
 )
 from app.services.auth import get_current_user
+from app.services.device_permission import DevicePermissionService
 from app.services.permissions import Permission, require_permission
 from app.services.operation_log import OperationLogService, ActionType, ResourceType
 from app.services.runtime import RuntimeService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _is_operable(user: User, device: Device) -> bool:
+    """是否可操作该设备：设备属于本租户，或当前用户是系统管理员
+
+    跨租户授权只用于查看，被授权租户不能操作其他租户的设备。
+    """
+    return user.is_system_admin or device.tenant_id == user.tenant_id
+
+
+def _ensure_operable(user: User, device: Device) -> None:
+    if not _is_operable(user, device):
+        raise HTTPException(status_code=403, detail="无权操作其他租户的设备")
 
 
 # ============ 统计和列表（无路径参数） ============
@@ -56,97 +69,40 @@ async def get_dashboard_stats(
 ):
     """获取仪表盘统计数据
 
-    权限规则：
-    - 系统管理员（admin）：可以看到租户内所有设备统计
-    - 观察员/操作员：只能看到授权分区内的设备统计
-    - 无授权分区：返回所有统计为0
+    统计范围与设备列表一致，由 DevicePermissionService 的可见性规则决定：
+    - 系统管理员：全部设备
+    - 其他用户：本租户的设备 + 被授权给本租户的分区的设备
 
-    跨租户授权场景：
-    - 分区可以授权给其他租户查看
-    - 授权分区内的设备对被授权租户可见
+    只统计已注册设备，待注册设备（pending_devices）不计入。
     """
-    # 分区权限过滤：非管理员只能看到已授权分区内的设备
-    authorized_zone_ids = None
-    if current_user.role != "admin":
-        # 查询用户租户被授权的分区ID列表
-        authorized_zones_result = await db.execute(
-            select(ZoneTenant.zone_id).where(
-                ZoneTenant.tenant_id == current_user.tenant_id
-            )
-        )
-        authorized_zone_ids = [row[0] for row in authorized_zones_result.all()]
-
-        # 如果没有授权分区，返回所有统计为0
-        if not authorized_zone_ids:
-            return DashboardStats(
-                total_devices=0,
-                online_devices=0,
-                offline_devices=0,
-                total_alarms=0,
-                unresolved_alarms=0
-            )
-
-    # 构建设备查询条件
-    if authorized_zone_ids is not None:
-        # 非管理员：只统计授权分区内的设备（跨租户可见）
-        # 设备可能属于分区创建者的租户，但被授权给其他租户查看
-        device_conditions = [Device.zone_id.in_(authorized_zone_ids)]
-    else:
-        # 管理员：统计自己租户内所有设备
-        device_conditions = [Device.tenant_id == current_user.tenant_id]
+    permission = DevicePermissionService(db)
+    device_conditions = await permission.conditions(current_user)
 
     # 设备统计
     total_result = await db.execute(
-        select(func.count(Device.id)).where(and_(*device_conditions))
+        select(func.count(Device.id)).where(*device_conditions)
     )
     total_devices = total_result.scalar() or 0
 
     online_result = await db.execute(
-        select(func.count(Device.id)).where(
-            and_(
-                *device_conditions,
-                Device.is_online
-            )
-        )
+        select(func.count(Device.id)).where(*device_conditions, Device.is_online)
     )
     online_devices = online_result.scalar() or 0
 
-    # 告警统计 - 需要根据设备所属分区过滤
-    if authorized_zone_ids is not None:
-        # 非管理员：先获取授权分区内的设备ID列表
-        devices_in_zones_result = await db.execute(
-            select(Device.device_id).where(and_(*device_conditions))
-        )
-        device_ids_in_zones = [row[0] for row in devices_in_zones_result.all()]
-
-        if device_ids_in_zones:
-            # 告警过滤条件：只统计这些设备的告警
-            alarm_conditions = [Alarm.device_id.in_(device_ids_in_zones)]
-        else:
-            # 无设备时返回0告警
-            return DashboardStats(
-                total_devices=total_devices,
-                online_devices=online_devices,
-                offline_devices=total_devices - online_devices,
-                total_alarms=0,
-                unresolved_alarms=0
-            )
+    # 告警统计：只统计可见设备的告警；系统管理员统计全部告警
+    if current_user.is_system_admin:
+        alarm_conditions = []
     else:
-        # 管理员：统计租户内所有告警（不依赖设备过滤）
-        alarm_conditions = [Alarm.tenant_id == current_user.tenant_id]
+        visible_device_ids = await permission.visible_device_ids_subquery(current_user)
+        alarm_conditions = [Alarm.device_id.in_(visible_device_ids)]
 
     total_alarms_result = await db.execute(
-        select(func.count(Alarm.id)).where(and_(*alarm_conditions))
+        select(func.count(Alarm.id)).where(*alarm_conditions)
     )
     total_alarms = total_alarms_result.scalar() or 0
 
     unresolved_alarms_result = await db.execute(
-        select(func.count(Alarm.id)).where(
-            and_(
-                *alarm_conditions,
-                Alarm.is_resolved == False
-            )
-        )
+        select(func.count(Alarm.id)).where(*alarm_conditions, Alarm.is_resolved == False)
     )
     unresolved_alarms = unresolved_alarms_result.scalar() or 0
 
@@ -172,29 +128,17 @@ async def list_devices(
 ):
     """获取设备列表，包含实时数据和分区信息
 
-    权限规则：
-    - 系统管理员（admin）：可以看到租户内所有设备
-    - 观察员/操作员：只能看到所属租户授权分区内的设备
-    - 未分区的设备：仅管理员可见
+    可见性由 DevicePermissionService 决定：
+    - 系统管理员：全部设备
+    - 其他用户：本租户的设备 + 被授权给本租户的分区的设备
     """
     # 处理空字符串 keyword（前端可能传递 keyword=""）
     if keyword == "":
         keyword = None
 
-    # 分区权限过滤：非管理员只能看到已授权分区内的设备
-    authorized_zone_ids = None
-    if current_user.role != "admin":
-        # 查询用户租户被授权的分区ID列表
-        authorized_zones_result = await db.execute(
-            select(ZoneTenant.zone_id).where(
-                ZoneTenant.tenant_id == current_user.tenant_id
-            )
-        )
-        authorized_zone_ids = [row[0] for row in authorized_zones_result.all()]
-
-        # 如果没有授权分区，返回空列表
-        if not authorized_zone_ids:
-            return DeviceListResponse(items=[], total=0, skip=skip, limit=limit)
+    permission = DevicePermissionService(db)
+    visibility_conditions = await permission.conditions(current_user)
+    visible_device_ids = await permission.visible_device_ids_subquery(current_user)
 
     # 使用 DISTINCT ON 获取每个设备的最新数据（PostgreSQL 特有）
     # 先按 device_id 分组，取时间最新的那条记录
@@ -206,21 +150,17 @@ async def list_devices(
             DeviceData.alarmtemp,
             DeviceData.time
         )
-        .where(DeviceData.tenant_id == current_user.tenant_id)
+        .where(DeviceData.device_id.in_(visible_device_ids))
         .distinct(DeviceData.device_id)
         .order_by(DeviceData.device_id, DeviceData.time.desc())
         .subquery()
     )
 
-    # 基础查询条件（用于计数和查询）
-    base_conditions = [Device.tenant_id == current_user.tenant_id]
+    # 基础查询条件（用于计数和查询）：可见性条件 + 筛选条件
+    base_conditions = [*visibility_conditions]
 
-    # 分区权限过滤
-    if authorized_zone_ids is not None:
-        # 非管理员：只能看到授权分区内的设备
-        base_conditions.append(Device.zone_id.in_(authorized_zone_ids))
-    elif zone_id:
-        # 管理员可以按指定分区过滤
+    # 按指定分区过滤（只能缩小范围，不能绕过可见性）
+    if zone_id is not None:
         base_conditions.append(Device.zone_id == zone_id)
 
     if is_online is not None:
@@ -315,7 +255,12 @@ async def create_device(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.DEVICE_CREATE))
 ):
-    """创建设备"""
+    """创建设备
+
+    设备归属租户：普通用户固定为本租户（忽略请求中的 tenant_id）；
+    系统管理员可以通过 tenant_id 指定租户。
+    分区必须属于设备所属租户。
+    """
     # 检查 device_id 是否已存在（跨租户检查）
     result = await db.execute(
         select(Device).where(Device.device_id == device_in.device_id)
@@ -331,8 +276,24 @@ async def create_device(
                 detail="设备ID已被其他租户使用，请联系管理员处理"
             )
 
+    # 确定设备所属租户
+    if current_user.is_system_admin and device_in.tenant_id is not None:
+        tenant_id = device_in.tenant_id
+        tenant_result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
+        if not tenant_result.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="租户不存在")
+    else:
+        tenant_id = current_user.tenant_id
+
+    # 分区必须属于设备所属租户
+    if device_in.zone_id is not None:
+        zone_result = await db.execute(select(Zone).where(Zone.id == device_in.zone_id))
+        zone = zone_result.scalar_one_or_none()
+        if not zone or zone.tenant_id != tenant_id:
+            raise HTTPException(status_code=400, detail="分区不存在或不属于设备所属租户")
+
     device = Device(
-        tenant_id=current_user.tenant_id,
+        tenant_id=tenant_id,
         device_id=device_in.device_id,
         name=device_in.name,
         zone_id=device_in.zone_id,
@@ -354,16 +315,19 @@ async def batch_control_devices(
 ):
     """
     批量控制设备（开机/关机）
+
+    只对当前用户可见且可操作的设备发送控制命令（跨租户授权的设备只读）。
     """
     log_service = OperationLogService()
     success_count = 0
     failed_details = []
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
 
     for device_id in batch_req.device_ids:
         result = await db.execute(
             select(Device).where(
                 Device.id == device_id,
-                Device.tenant_id == current_user.tenant_id
+                *visibility_conditions
             )
         )
         device = result.scalar_one_or_none()
@@ -372,6 +336,13 @@ async def batch_control_devices(
             failed_details.append({
                 "device_id": device_id,
                 "reason": "设备不存在或无权访问"
+            })
+            continue
+
+        if not _is_operable(current_user, device):
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "无权操作其他租户的设备"
             })
             continue
 
@@ -419,16 +390,17 @@ async def batch_delete_devices(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.DEVICE_DELETE))
 ):
-    """批量删除设备"""
+    """批量删除设备（只删除当前用户可见且可操作的设备）"""
     log_service = OperationLogService()
     deleted_count = 0
     failed_details = []
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
 
     for device_id in batch_req.device_ids:
         result = await db.execute(
             select(Device).where(
                 Device.id == device_id,
-                Device.tenant_id == current_user.tenant_id
+                *visibility_conditions
             )
         )
         device = result.scalar_one_or_none()
@@ -437,6 +409,13 @@ async def batch_delete_devices(
             failed_details.append({
                 "device_id": device_id,
                 "reason": "设备不存在或无权访问"
+            })
+            continue
+
+        if not _is_operable(current_user, device):
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "无权操作其他租户的设备"
             })
             continue
 
@@ -481,18 +460,21 @@ async def batch_move_zone(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.DEVICE_UPDATE))
 ):
-    """批量迁移设备分区"""
+    """批量迁移设备分区
+
+    只迁移当前用户可见且可操作的设备；目标分区必须属于设备所在租户。
+    """
     log_service = OperationLogService()
     moved_count = 0
     failed_details = []
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
 
+    target_zone = None
     if batch_req.zone_id is not None:
-        zone_result = await db.execute(
-            select(Zone).where(
-                Zone.id == batch_req.zone_id,
-                Zone.tenant_id == current_user.tenant_id
-            )
-        )
+        zone_query = select(Zone).where(Zone.id == batch_req.zone_id)
+        if not current_user.is_system_admin:
+            zone_query = zone_query.where(Zone.tenant_id == current_user.tenant_id)
+        zone_result = await db.execute(zone_query)
         target_zone = zone_result.scalar_one_or_none()
         if not target_zone:
             raise HTTPException(
@@ -504,7 +486,7 @@ async def batch_move_zone(
         result = await db.execute(
             select(Device).where(
                 Device.id == device_id,
-                Device.tenant_id == current_user.tenant_id
+                *visibility_conditions
             )
         )
         device = result.scalar_one_or_none()
@@ -513,6 +495,20 @@ async def batch_move_zone(
             failed_details.append({
                 "device_id": device_id,
                 "reason": "设备不存在或无权访问"
+            })
+            continue
+
+        if not _is_operable(current_user, device):
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "无权操作其他租户的设备"
+            })
+            continue
+
+        if target_zone is not None and device.tenant_id != target_zone.tenant_id:
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "目标分区不属于设备所在租户"
             })
             continue
 
@@ -554,11 +550,12 @@ async def batch_detect_version(
     批量触发设备版本检测
 
     发送 getparam 命令到指定在线设备，触发协议版本重新检测
-    离线设备无法触发检测
+    离线设备无法触发检测；跨租户授权的设备只读，不会下发命令
     """
     log_service = OperationLogService()
     success_count = 0
     failed_details = []
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
 
     mqtt = get_mqtt_client()
 
@@ -566,7 +563,7 @@ async def batch_detect_version(
         result = await db.execute(
             select(Device).where(
                 Device.id == device_id,
-                Device.tenant_id == current_user.tenant_id
+                *visibility_conditions
             )
         )
         device = result.scalar_one_or_none()
@@ -575,6 +572,13 @@ async def batch_detect_version(
             failed_details.append({
                 "device_id": device_id,
                 "reason": "设备不存在或无权访问"
+            })
+            continue
+
+        if not _is_operable(current_user, device):
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "无权操作其他租户的设备"
             })
             continue
 
@@ -628,6 +632,8 @@ async def get_device(
     current_user: User = Depends(require_permission(Permission.DEVICE_READ))
 ):
     """获取设备详情（包含实时数据、分区信息、运行统计）"""
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
+
     # 查询设备基础信息，LEFT JOIN Zone
     query = (
         select(
@@ -648,7 +654,7 @@ async def get_device(
         .outerjoin(Zone, Device.zone_id == Zone.id)
         .where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     result = await db.execute(query)
@@ -667,8 +673,8 @@ async def get_device(
     latest_data_result = await db.execute(latest_data_query)
     latest_data = latest_data_result.scalar_one_or_none()
 
-    # 获取运行时间统计（传入 tenant_id 确保租户隔离）
-    runtime_service = RuntimeService(db, tenant_id=current_user.tenant_id)
+    # 获取运行时间统计（按设备所属租户过滤时序数据）
+    runtime_service = RuntimeService(db)
     supports_runtime = await runtime_service.supports_runtime(row.device_id)
 
     if supports_runtime:
@@ -722,18 +728,29 @@ async def update_device(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.DEVICE_UPDATE))
 ):
-    """更新设备"""
+    """更新设备
+
+    分区必须属于设备所在租户。
+    """
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
+    _ensure_operable(current_user, device)
 
     update_data = device_in.model_dump(exclude_unset=True)
+    if update_data.get("zone_id") is not None:
+        zone_result = await db.execute(select(Zone).where(Zone.id == update_data["zone_id"]))
+        zone = zone_result.scalar_one_or_none()
+        if not zone or zone.tenant_id != device.tenant_id:
+            raise HTTPException(status_code=400, detail="分区不存在或不属于设备所属租户")
+
     for field, value in update_data.items():
         setattr(device, field, value)
 
@@ -749,15 +766,17 @@ async def delete_device(
     current_user: User = Depends(require_permission(Permission.DEVICE_DELETE))
 ):
     """删除设备"""
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
+    _ensure_operable(current_user, device)
 
     await db.delete(device)
     await db.commit()
@@ -772,15 +791,17 @@ async def control_device(
     current_user: User = Depends(require_permission(Permission.DEVICE_CONTROL))
 ):
     """远程控制设备"""
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
+    _ensure_operable(current_user, device)
 
     topic = f"/down/{device.device_id}/ctr"
     payload = json.dumps({
@@ -803,10 +824,11 @@ async def get_device_data(
     current_user: User = Depends(require_permission(Permission.DEVICE_READ))
 ):
     """获取设备历史数据"""
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
@@ -860,18 +882,19 @@ async def get_device_events(
     - page: 当前页
     - page_size: 每页数量
     """
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
 
-    # 使用运行时间服务获取事件记录（传入 tenant_id 确保租户隔离）
-    service = RuntimeService(db, tenant_id=current_user.tenant_id)
+    # 使用运行时间服务获取事件记录（按设备所属租户过滤时序数据）
+    service = RuntimeService(db)
     events_data = await service.get_runtime_events(
         device.device_id,
         page=page,
@@ -895,18 +918,19 @@ async def get_device_runtime(
     - today_runtime: 当天运行时间（小时）
     - month_runtime: 当月运行时间（小时）
     """
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
 
-    # 使用运行时间服务（传入 tenant_id 确保租户隔离）
-    service = RuntimeService(db, tenant_id=current_user.tenant_id)
+    # 使用运行时间服务（按设备所属租户过滤时序数据）
+    service = RuntimeService(db)
 
     # 检查是否支持
     supported = await service.supports_runtime(device.device_id)
@@ -951,10 +975,11 @@ async def get_device_params(
     from app.services.param_validator import ParamValidator
     from app.schemas.schemas import ParamInfoResponse
 
+    visibility_conditions = await DevicePermissionService(db).conditions(current_user)
     result = await db.execute(
         select(Device).where(
             Device.id == device_id,
-            Device.tenant_id == current_user.tenant_id
+            *visibility_conditions
         )
     )
     device = result.scalar_one_or_none()
@@ -980,100 +1005,6 @@ async def get_device_params(
         params=params_list,
         supported_codes=list(param_mapping.keys())
     )
-
-
-@router.post("/{device_id}/set-param", response_model=SetParamResponse)
-async def set_device_param(
-    device_id: int,
-    param_req: SetParamRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission(Permission.DEVICE_CONTROL))
-):
-    """
-    设置单个设备参数
-
-    发送 MQTT /set 消息到设备，设置指定参数值
-
-    权限要求：DEVICE_CONTROL（管理员和操作员）
-    """
-    from app.services.param_validator import ParamValidator
-    from app.services.device_permission import DevicePermissionService
-
-    # 检查设备访问权限
-    permission_service = DevicePermissionService(db)
-    has_access = await permission_service.can_access_device(current_user, device_id)
-    if not has_access:
-        raise HTTPException(status_code=403, detail="无权访问此设备")
-
-    result = await db.execute(
-        select(Device).where(Device.id == device_id)
-    )
-    device = result.scalar_one_or_none()
-    if not device:
-        raise HTTPException(status_code=404, detail="设备不存在")
-
-    # 参数验证
-    validator = ParamValidator(device.protocol_version or "V10")
-    validation_result = validator.validate(param_req.param_code, param_req.param_value)
-
-    if not validation_result.valid:
-        return SetParamResponse(
-            success=False,
-            message=f"参数验证失败: {validation_result.error}",
-            param_code=param_req.param_code,
-            validation_errors=[validation_result.error]
-        )
-
-    # 检查设备是否在线
-    if not device.is_online:
-        return SetParamResponse(
-            success=False,
-            message="设备离线，无法设置参数",
-            param_code=param_req.param_code,
-            validation_errors=["设备离线"]
-        )
-
-    # 发送 MQTT 消息
-    mqtt = get_mqtt_client()
-    topic = f"/down/{device.device_id}/set"
-    payload = json.dumps({
-        "Name": param_req.param_code,
-        "Value": param_req.param_value,
-        "timestamp": str(int(datetime.now(UTC).timestamp()))
-    })
-
-    if mqtt.publish(topic, payload):
-        # 记录操作日志
-        log_service = OperationLogService()
-        await log_service.log(
-            db,
-            user=current_user,
-            action=ActionType.DEVICE_CONTROL,
-            resource_type=ResourceType.DEVICE,
-            details={
-                "device_id": device_id,
-                "device_name": device.name,
-                "operation": "set_param",
-                "param_code": param_req.param_code,
-                "param_value": param_req.param_value
-            },
-            ip_address=request.client.host if request.client else None
-        )
-        await db.commit()
-
-        return SetParamResponse(
-            success=True,
-            message="参数设置命令已发送",
-            param_code=param_req.param_code
-        )
-    else:
-        return SetParamResponse(
-            success=False,
-            message="MQTT 发送失败",
-            param_code=param_req.param_code,
-            validation_errors=["MQTT 连接异常"]
-        )
 
 
 @router.post("/batch/set-param", response_model=BatchOperationResponse)
@@ -1105,6 +1036,13 @@ async def batch_set_param(
             failed_details.append({
                 "device_id": device_id,
                 "reason": "无权访问此设备"
+            })
+            continue
+
+        if not await permission_service.can_write_device(current_user, device_id):
+            failed_details.append({
+                "device_id": device_id,
+                "reason": "无权操作其他租户的设备"
             })
             continue
 
@@ -1186,3 +1124,102 @@ async def batch_set_param(
         failed_count=len(failed_details),
         failed_details=failed_details
     )
+
+
+@router.post("/{device_id}/set-param", response_model=SetParamResponse)
+async def set_device_param(
+    device_id: int,
+    param_req: SetParamRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.DEVICE_CONTROL))
+):
+    """
+    设置单个设备参数
+
+    发送 MQTT /set 消息到设备，设置指定参数值
+
+    权限要求：DEVICE_CONTROL（管理员和操作员）
+    """
+    from app.services.param_validator import ParamValidator
+    from app.services.device_permission import DevicePermissionService
+
+    # 检查设备访问权限
+    permission_service = DevicePermissionService(db)
+    has_access = await permission_service.can_access_device(current_user, device_id)
+    if not has_access:
+        raise HTTPException(status_code=403, detail="无权访问此设备")
+    # 跨租户授权的设备只读
+    if not await permission_service.can_write_device(current_user, device_id):
+        raise HTTPException(status_code=403, detail="无权操作其他租户的设备")
+
+    result = await db.execute(
+        select(Device).where(Device.id == device_id)
+    )
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=404, detail="设备不存在")
+
+    # 参数验证
+    validator = ParamValidator(device.protocol_version or "V10")
+    validation_result = validator.validate(param_req.param_code, param_req.param_value)
+
+    if not validation_result.valid:
+        return SetParamResponse(
+            success=False,
+            message=f"参数验证失败: {validation_result.error}",
+            param_code=param_req.param_code,
+            validation_errors=[validation_result.error]
+        )
+
+    # 检查设备是否在线
+    if not device.is_online:
+        return SetParamResponse(
+            success=False,
+            message="设备离线，无法设置参数",
+            param_code=param_req.param_code,
+            validation_errors=["设备离线"]
+        )
+
+    # 发送 MQTT 消息
+    mqtt = get_mqtt_client()
+    topic = f"/down/{device.device_id}/set"
+    payload = json.dumps({
+        "Name": param_req.param_code,
+        "Value": param_req.param_value,
+        "timestamp": str(int(datetime.now(UTC).timestamp()))
+    })
+
+    if mqtt.publish(topic, payload):
+        # 记录操作日志
+        log_service = OperationLogService()
+        await log_service.log(
+            db,
+            user=current_user,
+            action=ActionType.DEVICE_CONTROL,
+            resource_type=ResourceType.DEVICE,
+            details={
+                "device_id": device_id,
+                "device_name": device.name,
+                "operation": "set_param",
+                "param_code": param_req.param_code,
+                "param_value": param_req.param_value
+            },
+            ip_address=request.client.host if request.client else None
+        )
+        await db.commit()
+
+        return SetParamResponse(
+            success=True,
+            message="参数设置命令已发送",
+            param_code=param_req.param_code
+        )
+    else:
+        return SetParamResponse(
+            success=False,
+            message="MQTT 发送失败",
+            param_code=param_req.param_code,
+            validation_errors=["MQTT 连接异常"]
+        )
+
+

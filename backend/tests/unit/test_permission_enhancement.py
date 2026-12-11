@@ -16,7 +16,7 @@ class TestDashboardPermissionFilter:
 
     @pytest.mark.asyncio
     async def test_viewer_dashboard_with_no_authorized_zones(self, db_session: AsyncSession):
-        """测试观察员查询仪表盘（无授权分区→返回0）"""
+        """测试观察员查询仪表盘（无分区授权→仍能看到本租户设备）"""
         from app.main import app
         from app.core.database import get_db
 
@@ -87,7 +87,7 @@ class TestDashboardPermissionFilter:
         await db_session.refresh(viewer)
 
         # 注意：没有创建 ZoneTenant 授权记录
-        # 观察员没有授权分区，应该看不到任何设备
+        # 新规则：本租户设备不依赖分区授权，观察员仍能看到本租户设备
 
         viewer_token = create_access_token(
             data={"sub": viewer.username, "tenant_id": viewer.tenant_id}
@@ -109,12 +109,12 @@ class TestDashboardPermissionFilter:
 
         assert response.status_code == 200
         data = response.json()
-        # 观察员无授权分区，应该看到所有数据为0
-        assert data["total_devices"] == 0
-        assert data["online_devices"] == 0
-        assert data["offline_devices"] == 0
-        assert data["total_alarms"] == 0
-        assert data["unresolved_alarms"] == 0
+        # 观察员看到本租户全部设备及其告警
+        assert data["total_devices"] == 2
+        assert data["online_devices"] == 1
+        assert data["offline_devices"] == 1
+        assert data["total_alarms"] == 1
+        assert data["unresolved_alarms"] == 1
 
     @pytest.mark.asyncio
     async def test_viewer_dashboard_with_authorized_zones(self, db_session: AsyncSession):

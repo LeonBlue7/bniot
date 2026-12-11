@@ -150,7 +150,7 @@ class NotificationRuleService:
     async def update_rule(
         self,
         rule_id: int,
-        tenant_id: int,
+        tenant_id: int | None,
         **kwargs
     ) -> NotificationRule | None:
         """
@@ -158,19 +158,17 @@ class NotificationRuleService:
 
         Args:
             rule_id: 规则 ID
-            tenant_id: 租户 ID（用于权限验证）
+            tenant_id: 租户 ID（用于权限验证；None 表示不限，仅系统管理员）
             **kwargs: 更新的字段
 
         Returns:
             NotificationRule | None: 更新后的规则（如果存在）
         """
+        conditions = [NotificationRule.id == rule_id]
+        if tenant_id is not None:
+            conditions.append(NotificationRule.tenant_id == tenant_id)
         result = await self.db.execute(
-            select(NotificationRule).where(
-                and_(
-                    NotificationRule.id == rule_id,
-                    NotificationRule.tenant_id == tenant_id
-                )
-            )
+            select(NotificationRule).where(and_(*conditions))
         )
         rule = result.scalar_one_or_none()
 
@@ -187,24 +185,22 @@ class NotificationRuleService:
         logger.info(f"更新通知规则: {rule_id}")
         return rule
 
-    async def delete_rule(self, rule_id: int, tenant_id: int) -> bool:
+    async def delete_rule(self, rule_id: int, tenant_id: int | None) -> bool:
         """
         删除通知规则
 
         Args:
             rule_id: 规则 ID
-            tenant_id: 租户 ID（用于权限验证）
+            tenant_id: 租户 ID（用于权限验证；None 表示不限，仅系统管理员）
 
         Returns:
             bool: 是否删除成功
         """
+        conditions = [NotificationRule.id == rule_id]
+        if tenant_id is not None:
+            conditions.append(NotificationRule.tenant_id == tenant_id)
         result = await self.db.execute(
-            select(NotificationRule).where(
-                and_(
-                    NotificationRule.id == rule_id,
-                    NotificationRule.tenant_id == tenant_id
-                )
-            )
+            select(NotificationRule).where(and_(*conditions))
         )
         rule = result.scalar_one_or_none()
 

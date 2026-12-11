@@ -61,6 +61,18 @@ const routes = [
         meta: { title: '用户管理', requiresAuth: true, roles: ['admin'] }
       },
       {
+        path: 'pending-devices',
+        name: 'PendingDevices',
+        component: () => import('@/views/PendingDevices.vue'),
+        meta: { title: '待注册设备', requiresAuth: true, roles: ['admin'], systemAdmin: true }
+      },
+      {
+        path: 'tenants',
+        name: 'Tenants',
+        component: () => import('@/views/Tenants.vue'),
+        meta: { title: '租户管理', requiresAuth: true, roles: ['admin'], systemAdmin: true }
+      },
+      {
         path: 'settings',
         name: 'Settings',
         component: () => import('@/views/Settings.vue'),
@@ -90,7 +102,7 @@ const router = createRouter({
 // 路由守卫
 router.beforeEach((to, _from, next) => {
   const authStore = useAuthStore()
-  const meta = to.meta as { title?: string; requiresAuth?: boolean; roles?: string[] }
+  const meta = to.meta as { title?: string; requiresAuth?: boolean; roles?: string[]; systemAdmin?: boolean }
 
   // 页面标题统一固定为"物联网智能管控系统"（在 index.html 中定义），不再随路由动态变化
 
@@ -106,6 +118,12 @@ router.beforeEach((to, _from, next) => {
       next({ name: 'Dashboard' })
       return
     }
+  }
+
+  // 检查系统管理员权限
+  if (meta.systemAdmin && !authStore.isSystemAdmin) {
+    next({ name: 'Dashboard' })
+    return
   }
 
   // 已登录用户访问登录页，跳转到首页

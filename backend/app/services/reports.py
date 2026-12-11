@@ -194,19 +194,21 @@ async def get_energy_stats(
     end_time: datetime,
     device_ids: list[str] | None = None,
     zone_id: int | None = None,
-    granularity: str = "day"
+    granularity: str = "day",
+    visible_device_ids: Any | None = None
 ) -> dict[str, Any]:
     """
     获取能耗统计数据
 
     Args:
         db: 数据库会话
-        tenant_id: 租户ID
+        tenant_id: 租户ID（未提供 visible_device_ids 时使用）
         start_time: 开始时间
         end_time: 结束时间
         device_ids: 设备ID列表（可选）
         zone_id: 分区ID（可选）
         granularity: 统计粒度 (hour/day/month)
+        visible_device_ids: 可见设备 IMEI 子查询（可选）；提供时以此为准
 
     Returns:
         能耗统计数据
@@ -215,8 +217,12 @@ async def get_energy_stats(
 
     from app.models import Device, DeviceData
 
-    # 构建设备查询
-    device_query = select(Device).where(Device.tenant_id == tenant_id)
+    # 构建设备查询：优先按可见设备子查询过滤，否则按租户过滤
+    device_query = select(Device)
+    if visible_device_ids is not None:
+        device_query = device_query.where(Device.device_id.in_(visible_device_ids))
+    else:
+        device_query = device_query.where(Device.tenant_id == tenant_id)
 
     if zone_id:
         device_query = device_query.where(Device.zone_id == zone_id)
@@ -237,9 +243,9 @@ async def get_energy_stats(
         }
 
     # 构建数据查询
+    # 设备 IMEI 全局唯一，且设备列表已按可见性过滤，无需再按时序数据的租户过滤
     device_id_list = [d.device_id for d in devices]
     data_query = select(DeviceData).where(
-        DeviceData.tenant_id == tenant_id,
         DeviceData.device_id.in_(device_id_list),
         DeviceData.time >= start_time,
         DeviceData.time <= end_time
@@ -290,19 +296,21 @@ async def get_trend_data(
     end_time: datetime,
     device_ids: list[str] | None = None,
     zone_id: int | None = None,
-    interval: int = 60
+    interval: int = 60,
+    visible_device_ids: Any | None = None
 ) -> dict[str, Any]:
     """
     获取温湿度趋势数据
 
     Args:
         db: 数据库会话
-        tenant_id: 租户ID
+        tenant_id: 租户ID（未提供 visible_device_ids 时使用）
         start_time: 开始时间
         end_time: 结束时间
         device_ids: 设备ID列表（可选）
         zone_id: 分区ID（可选）
         interval: 采样间隔（分钟）
+        visible_device_ids: 可见设备 IMEI 子查询（可选）；提供时以此为准
 
     Returns:
         温湿度趋势数据
@@ -311,8 +319,12 @@ async def get_trend_data(
 
     from app.models import Device, DeviceData
 
-    # 构建设备查询
-    device_query = select(Device).where(Device.tenant_id == tenant_id)
+    # 构建设备查询：优先按可见设备子查询过滤，否则按租户过滤
+    device_query = select(Device)
+    if visible_device_ids is not None:
+        device_query = device_query.where(Device.device_id.in_(visible_device_ids))
+    else:
+        device_query = device_query.where(Device.tenant_id == tenant_id)
 
     if zone_id:
         device_query = device_query.where(Device.zone_id == zone_id)
@@ -332,9 +344,9 @@ async def get_trend_data(
         }
 
     # 构建数据查询
+    # 设备 IMEI 全局唯一，且设备列表已按可见性过滤，无需再按时序数据的租户过滤
     device_id_list = [d.device_id for d in devices]
     data_query = select(DeviceData).where(
-        DeviceData.tenant_id == tenant_id,
         DeviceData.device_id.in_(device_id_list),
         DeviceData.time >= start_time,
         DeviceData.time <= end_time
@@ -374,19 +386,21 @@ async def get_alarm_stats(
     end_time: datetime,
     device_ids: list[str] | None = None,
     zone_id: int | None = None,
-    group_by: str = "type"
+    group_by: str = "type",
+    visible_device_ids: Any | None = None
 ) -> dict[str, Any]:
     """
     获取告警统计数据
 
     Args:
         db: 数据库会话
-        tenant_id: 租户ID
+        tenant_id: 租户ID（未提供 visible_device_ids 时使用）
         start_time: 开始时间
         end_time: 结束时间
         device_ids: 设备ID列表（可选）
         zone_id: 分区ID（可选）
         group_by: 分组方式 (type/severity/device)
+        visible_device_ids: 可见设备 IMEI 子查询（可选）；提供时以此为准
 
     Returns:
         告警统计数据
@@ -397,19 +411,23 @@ async def get_alarm_stats(
 
     # 构建设备查询（用于 zone_id 筛选）
     if zone_id:
-        device_query = select(Device.device_id).where(
-            Device.tenant_id == tenant_id,
-            Device.zone_id == zone_id
-        )
+        device_query = select(Device.device_id).where(Device.zone_id == zone_id)
+        if visible_device_ids is not None:
+            device_query = device_query.where(Device.device_id.in_(visible_device_ids))
+        else:
+            device_query = device_query.where(Device.tenant_id == tenant_id)
         device_result = await db.execute(device_query)
         zone_device_ids = list(device_result.scalars().all())
 
-    # 构建告警查询
+    # 构建告警查询：优先按可见设备子查询过滤，否则按租户过滤
     alarm_query = select(Alarm).where(
-        Alarm.tenant_id == tenant_id,
         Alarm.occurred_at >= start_time,
         Alarm.occurred_at <= end_time
     )
+    if visible_device_ids is not None:
+        alarm_query = alarm_query.where(Alarm.device_id.in_(visible_device_ids))
+    else:
+        alarm_query = alarm_query.where(Alarm.tenant_id == tenant_id)
 
     if device_ids:
         alarm_query = alarm_query.where(Alarm.device_id.in_(device_ids))
@@ -454,18 +472,20 @@ async def get_runtime_stats(
     start_time: datetime,
     end_time: datetime,
     device_ids: list[str] | None = None,
-    zone_id: int | None = None
+    zone_id: int | None = None,
+    visible_device_ids: Any | None = None
 ) -> dict[str, Any]:
     """
     获取设备运行时长统计
 
     Args:
         db: 数据库会话
-        tenant_id: 租户ID
+        tenant_id: 租户ID（未提供 visible_device_ids 时使用）
         start_time: 开始时间
         end_time: 结束时间
         device_ids: 设备ID列表（可选）
         zone_id: 分区ID（可选）
+        visible_device_ids: 可见设备 IMEI 子查询（可选）；提供时以此为准
 
     Returns:
         运行时长统计数据
@@ -474,8 +494,12 @@ async def get_runtime_stats(
 
     from app.models import Device, DeviceData, Zone
 
-    # 构建设备查询
-    device_query = select(Device).where(Device.tenant_id == tenant_id)
+    # 构建设备查询：优先按可见设备子查询过滤，否则按租户过滤
+    device_query = select(Device)
+    if visible_device_ids is not None:
+        device_query = device_query.where(Device.device_id.in_(visible_device_ids))
+    else:
+        device_query = device_query.where(Device.tenant_id == tenant_id)
 
     if zone_id:
         device_query = device_query.where(Device.zone_id == zone_id)
@@ -496,9 +520,9 @@ async def get_runtime_stats(
         }
 
     # 构建数据查询
+    # 设备 IMEI 全局唯一，且设备列表已按可见性过滤，无需再按时序数据的租户过滤
     device_id_list = [d.device_id for d in devices]
     data_query = select(DeviceData).where(
-        DeviceData.tenant_id == tenant_id,
         DeviceData.device_id.in_(device_id_list),
         DeviceData.time >= start_time,
         DeviceData.time <= end_time
@@ -507,10 +531,12 @@ async def get_runtime_stats(
     data_result = await db.execute(data_query)
     data_list = data_result.scalars().all()
 
-    # 获取分区名称映射
-    zone_query = select(Zone).where(Zone.tenant_id == tenant_id)
-    zone_result = await db.execute(zone_query)
-    zones = {z.id: z.name for z in zone_result.scalars().all()}
+    # 获取分区名称映射（只取设备所在分区）
+    zone_ids = {d.zone_id for d in devices if d.zone_id}
+    zones = {}
+    if zone_ids:
+        zone_result = await db.execute(select(Zone).where(Zone.id.in_(zone_ids)))
+        zones = {z.id: z.name for z in zone_result.scalars().all()}
 
     # 按设备计算运行时长
     stats = []

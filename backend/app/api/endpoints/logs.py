@@ -41,6 +41,7 @@ async def list_logs(
     resource_type: str | None = Query(None, description="资源类型过滤"),
     resource_id: str | None = Query(None, description="资源ID过滤"),
     user_id: int | None = Query(None, description="用户ID过滤"),
+    tenant_id: int | None = Query(None, description="按租户过滤（仅系统管理员）"),
     start_date: datetime | None = Query(None, description="开始日期"),
     end_date: datetime | None = Query(None, description="结束日期"),
     skip: int = Query(0, ge=0, description="跳过条数"),
@@ -52,12 +53,16 @@ async def list_logs(
     获取操作日志列表
 
     仅管理员和操作员可以访问。
+    系统管理员可查看所有租户的日志；其他用户只看本租户。
     """
+    # 系统管理员可查看所有租户的日志（可按租户过滤）；其他用户只看本租户
+    scope_tenant_id = tenant_id if current_user.is_system_admin else current_user.tenant_id
+
     # 查询日志
     log_service = OperationLogService()
     logs = await log_service.query(
         db,
-        tenant_id=current_user.tenant_id,
+        tenant_id=scope_tenant_id,
         action=action,
         resource_type=resource_type,
         resource_id=resource_id,
@@ -71,7 +76,7 @@ async def list_logs(
     # 统计总数
     total = await log_service.count(
         db,
-        tenant_id=current_user.tenant_id,
+        tenant_id=scope_tenant_id,
         action=action,
         resource_type=resource_type,
         start_date=start_date,
@@ -113,12 +118,10 @@ async def get_log_detail(
     """
     获取操作日志详情
     """
-    result = await db.execute(
-        select(OperationLog).where(
-            OperationLog.id == log_id,
-            OperationLog.tenant_id == current_user.tenant_id
-        )
-    )
+    query = select(OperationLog).where(OperationLog.id == log_id)
+    if not current_user.is_system_admin:
+        query = query.where(OperationLog.tenant_id == current_user.tenant_id)
+    result = await db.execute(query)
     log = result.scalar_one_or_none()
 
     if not log:

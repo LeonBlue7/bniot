@@ -26,6 +26,7 @@ from app.schemas.reports import (
     TrendResponse,
 )
 from app.services.auth import get_current_user
+from app.services.device_permission import DevicePermissionService
 from app.services.reports import (
     get_alarm_stats,
     get_energy_stats,
@@ -105,6 +106,9 @@ async def energy_stats(
     # 解析设备ID列表
     device_id_list = _parse_device_ids(device_ids)
 
+    # 数据范围：当前用户可见的设备
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(current_user)
+
     # 调用服务获取数据
     result = await get_energy_stats(
         db=db,
@@ -113,7 +117,8 @@ async def energy_stats(
         end_time=end_time,
         device_ids=device_id_list,
         zone_id=zone_id,
-        granularity=granularity
+        granularity=granularity,
+        visible_device_ids=visible_device_ids
     )
 
     return EnergyStatsResponse(
@@ -148,6 +153,9 @@ async def trend_data(
     # 解析设备ID列表
     device_id_list = _parse_device_ids(device_ids)
 
+    # 数据范围：当前用户可见的设备
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(current_user)
+
     # 调用服务获取数据
     result = await get_trend_data(
         db=db,
@@ -156,7 +164,8 @@ async def trend_data(
         end_time=end_time,
         device_ids=device_id_list,
         zone_id=zone_id,
-        interval=interval
+        interval=interval,
+        visible_device_ids=visible_device_ids
     )
 
     return TrendResponse(
@@ -202,6 +211,9 @@ async def alarm_stats(
     # 解析设备ID列表
     device_id_list = _parse_device_ids(device_ids)
 
+    # 数据范围：当前用户可见的设备
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(current_user)
+
     # 调用服务获取数据
     result = await get_alarm_stats(
         db=db,
@@ -210,7 +222,8 @@ async def alarm_stats(
         end_time=end_time,
         device_ids=device_id_list,
         zone_id=zone_id,
-        group_by=group_by
+        group_by=group_by,
+        visible_device_ids=visible_device_ids
     )
 
     return AlarmStatsResponse(
@@ -245,6 +258,9 @@ async def runtime_stats(
     # 解析设备ID列表
     device_id_list = _parse_device_ids(device_ids)
 
+    # 数据范围：当前用户可见的设备
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(current_user)
+
     # 调用服务获取数据
     result = await get_runtime_stats(
         db=db,
@@ -252,7 +268,8 @@ async def runtime_stats(
         start_time=start_time,
         end_time=end_time,
         device_ids=device_id_list,
-        zone_id=zone_id
+        zone_id=zone_id,
+        visible_device_ids=visible_device_ids
     )
 
     return RuntimeResponse(
@@ -297,6 +314,9 @@ async def export_report(
     # 解析设备ID列表
     device_id_list = _parse_device_ids(device_ids)
 
+    # 数据范围：当前用户可见的设备
+    visible_device_ids = await DevicePermissionService(db).visible_device_ids_subquery(current_user)
+
     # 根据报表类型获取数据
     if report_type == "energy":
         result = await get_energy_stats(
@@ -305,7 +325,8 @@ async def export_report(
             start_time=start_time,
             end_time=end_time,
             device_ids=device_id_list,
-            zone_id=zone_id
+            zone_id=zone_id,
+            visible_device_ids=visible_device_ids
         )
     elif report_type == "trend":
         result = await get_trend_data(
@@ -314,7 +335,8 @@ async def export_report(
             start_time=start_time,
             end_time=end_time,
             device_ids=device_id_list,
-            zone_id=zone_id
+            zone_id=zone_id,
+            visible_device_ids=visible_device_ids
         )
     elif report_type == "alarm":
         result = await get_alarm_stats(
@@ -323,7 +345,8 @@ async def export_report(
             start_time=start_time,
             end_time=end_time,
             device_ids=device_id_list,
-            zone_id=zone_id
+            zone_id=zone_id,
+            visible_device_ids=visible_device_ids
         )
     elif report_type == "runtime":
         result = await get_runtime_stats(
@@ -332,7 +355,8 @@ async def export_report(
             start_time=start_time,
             end_time=end_time,
             device_ids=device_id_list,
-            zone_id=zone_id
+            zone_id=zone_id,
+            visible_device_ids=visible_device_ids
         )
 
     # 根据格式导出

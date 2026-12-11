@@ -5,7 +5,7 @@ TDD - GREEN Phase: 测试微信登录 API
 测试覆盖:
 1. 微信登录 API - POST /api/wechat/login
    - 正常登录流程（已绑定用户）
-   - 新用户首次登录（自动创建用户）
+   - 未开通用户登录被拒绝（不自动创建用户）
    - 无效 code 错误处理
    - 微信 API 调用失败处理
 
@@ -160,11 +160,11 @@ class TestWechatLoginAPI:
             app.dependency_overrides.clear()
 
     @pytest.mark.asyncio
-    async def test_wechat_login_new_user_auto_create(
+    async def test_wechat_login_unregistered_user_rejected(
         self, db_session, test_tenant, override_get_db
     ):
-        """测试新用户首次微信登录（自动创建用户）"""
-        # Mock 微信 API 返回新的 openid
+        """测试未开通的微信用户登录被拒绝（不自动创建用户）"""
+        # Mock 微信 API 返回未绑定任何账号的 openid
         new_openid = "new_openid_99999"
 
         async def mock_get_openid(code):
@@ -187,23 +187,15 @@ class TestWechatLoginAPI:
                 json={"code": "test_new_code"}
             )
 
-            # 验证响应
-            assert response.status_code == 200
-            data = response.json()
-            assert "access_token" in data
-            assert data["is_new_user"] == True
-            assert data["user"]["wechat_openid"] == new_openid
-            # 用户名应该是自动生成的
-            assert "wechat_" in data["user"]["username"]
+            # 验证响应：拒绝登录，并提示联系管理员
+            assert response.status_code == 403
+            assert "未开通" in response.json()["detail"]
 
-            # 验证数据库中创建了新用户
+            # 验证数据库中没有创建用户
             result = await db_session.execute(
                 select(User).where(User.wechat_openid == new_openid)
             )
-            new_user = result.scalar_one_or_none()
-            assert new_user is not None
-            assert new_user.role == "viewer"
-            assert new_user.is_active == True
+            assert result.scalar_one_or_none() is None
 
             await client.aclose()
             app.dependency_overrides.clear()

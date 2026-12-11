@@ -23,6 +23,7 @@ class ActionType(str, Enum):
     DEVICE_CONTROL = "control_device"
     DEVICE_BATCH_CONTROL = "batch_control_device"
     DEVICE_BATCH_DELETE = "batch_delete_device"
+    DEVICE_APPROVE_PENDING = "approve_pending_device"
 
     # 用户操作
     USER_CREATE = "create_user"
@@ -125,7 +126,7 @@ class OperationLogService:
     async def query(
         self,
         db: AsyncSession,
-        tenant_id: int,
+        tenant_id: int | None,
         action: str | None = None,
         resource_type: str | None = None,
         resource_id: str | None = None,
@@ -140,7 +141,7 @@ class OperationLogService:
 
         Args:
             db: 数据库会话
-            tenant_id: 租户ID（必须）
+            tenant_id: 租户ID（None 表示不限，仅系统管理员）
             action: 操作类型过滤
             resource_type: 资源类型过滤
             resource_id: 资源ID过滤
@@ -153,9 +154,9 @@ class OperationLogService:
         Returns:
             list[OperationLog]: 日志列表
         """
-        query = select(OperationLog).where(
-            OperationLog.tenant_id == tenant_id
-        )
+        query = select(OperationLog)
+        if tenant_id is not None:
+            query = query.where(OperationLog.tenant_id == tenant_id)
 
         # 添加过滤条件
         if action:
@@ -181,7 +182,7 @@ class OperationLogService:
     async def count(
         self,
         db: AsyncSession,
-        tenant_id: int,
+        tenant_id: int | None,
         action: str | None = None,
         resource_type: str | None = None,
         start_date: datetime | None = None,
@@ -192,7 +193,7 @@ class OperationLogService:
 
         Args:
             db: 数据库会话
-            tenant_id: 租户ID
+            tenant_id: 租户ID（None 表示不限，仅系统管理员）
             action: 操作类型过滤
             resource_type: 资源类型过滤
             start_date: 开始日期
@@ -203,9 +204,9 @@ class OperationLogService:
         """
         from sqlalchemy import func
 
-        query = select(func.count(OperationLog.id)).where(
-            OperationLog.tenant_id == tenant_id
-        )
+        query = select(func.count(OperationLog.id))
+        if tenant_id is not None:
+            query = query.where(OperationLog.tenant_id == tenant_id)
 
         if action:
             query = query.where(OperationLog.action == action)

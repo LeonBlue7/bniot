@@ -155,7 +155,7 @@ async def websocket_endpoint(
             return
 
         # 认证成功，注册连接
-        await manager.connect(websocket, user.id, user.tenant_id)
+        await manager.connect(websocket, user.id, user.tenant_id, user.is_system_admin)
 
         # 发送连接成功消息
         await manager.send_personal_message(user.id, {

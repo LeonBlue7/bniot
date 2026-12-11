@@ -29,7 +29,10 @@
             >
               <template #title="node">
                 <span>{{ node.name }}</span>
-                <a-space class="tree-actions">
+                <a-space
+                  v-if="canManage(node)"
+                  class="tree-actions"
+                >
                   <a-button
                     size="small"
                     type="text"
@@ -84,6 +87,9 @@
               <a-descriptions-item label="分区名称">
                 {{ selectedZone.name }}
               </a-descriptions-item>
+              <a-descriptions-item label="所属租户">
+                {{ getTenantName(selectedZone.tenant_id) }}
+              </a-descriptions-item>
               <a-descriptions-item label="上级分区">
                 {{ getParentName(selectedZone.parent_id) || '根分区' }}
               </a-descriptions-item>
@@ -104,11 +110,17 @@
               </a-descriptions-item>
             </a-descriptions>
 
-            <!-- 分区授权列表 -->
-            <a-divider data-testid="auth-divider">
+            <!-- 分区授权列表（仅本租户分区可管理） -->
+            <a-divider
+              v-if="canManage(selectedZone)"
+              data-testid="auth-divider"
+            >
               分区授权
             </a-divider>
-            <a-spin :spinning="authLoading">
+            <a-spin
+              v-if="canManage(selectedZone)"
+              :spinning="authLoading"
+            >
               <a-table
                 data-testid="auth-table"
                 :columns="authColumns"
@@ -148,9 +160,12 @@
               </div>
             </a-spin>
 
-            <a-divider />
+            <a-divider v-if="canManage(selectedZone)" />
 
-            <div style="text-align: right">
+            <div
+              v-if="canManage(selectedZone)"
+              style="text-align: right"
+            >
               <a-space>
                 <a-button @click="showEditModal(selectedZone)">
                   编辑
@@ -163,6 +178,13 @@
                 </a-button>
               </a-space>
             </div>
+            <a-alert
+              v-else
+              type="info"
+              show-icon
+              message="该分区由其他租户共享给你，仅可查看。"
+              style="margin-top: 16px"
+            />
           </template>
         </a-card>
       </a-col>
@@ -208,6 +230,24 @@
             v-model:value="createForm.sort_order"
             :min="0"
           />
+        </a-form-item>
+        <a-form-item
+          v-if="authStore.isSystemAdmin"
+          label="所属租户"
+        >
+          <a-select
+            v-model:value="createForm.tenant_id"
+            placeholder="请选择租户"
+            style="width: 100%"
+          >
+            <a-select-option
+              v-for="tenant in tenants"
+              :key="tenant.id"
+              :value="tenant.id"
+            >
+              {{ tenant.name }} ({{ tenant.code }})
+            </a-select-option>
+          </a-select>
         </a-form-item>
       </a-form>
     </a-modal>
@@ -371,9 +411,15 @@ onMounted(async () => {
   }
 })
 
+// 是否可管理该分区：本租户的分区，或当前用户是系统管理员
+function canManage(zone: Zone | null): boolean {
+  if (!zone) return false
+  return authStore.isSystemAdmin || zone.tenant_id === authStore.user?.tenant_id
+}
+
 // 监听选中分区，加载授权列表
 watch(selectedZone, async (zone) => {
-  if (zone) {
+  if (zone && canManage(zone)) {
     await loadAuthorizations(zone.id)
   } else {
     authorizations.value = []
@@ -504,6 +550,11 @@ async function handleEdit() {
 
 // 删除分区
 function handleDelete(zone: Zone) {
+  if (!canManage(zone)) {
+    message.warning('无权管理其他租户的分区')
+    return
+  }
+
   const hasChildren = zones.value.some(z => z.parent_id === zone.id)
   if (hasChildren) {
     message.warning('该分区有子分区，请先删除子分区')
@@ -538,6 +589,10 @@ function showAddAuthModal() {
 async function handleAddAuth() {
   if (!selectedZone.value || !selectedTenantId.value) {
     message.warning('请选择要授权的租户')
+    return
+  }
+  if (!canManage(selectedZone.value)) {
+    message.warning('无权管理其他租户的分区')
     return
   }
 
