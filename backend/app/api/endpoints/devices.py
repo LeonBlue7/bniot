@@ -138,23 +138,20 @@ async def list_devices(
 
     permission = DevicePermissionService(db)
     visibility_conditions = await permission.conditions(current_user)
-    visible_device_ids = await permission.visible_device_ids_subquery(current_user)
 
-    # 使用 DISTINCT ON 获取每个设备的最新数据（PostgreSQL 特有）
-    # 先按 device_id 分组，取时间最新的那条记录
-    latest_data_query = (
-        select(
-            DeviceData.device_id,
-            DeviceData.temp,
-            DeviceData.humi,
-            DeviceData.alarmtemp,
-            DeviceData.time
+    def latest_value(column):
+        """每台设备最新一条时序数据的字段
+
+        按 (device_id, time) 索引取一条。不用 DISTINCT ON 子查询：
+        时序数据量大时（生产近千万条）会退化为全表排序，设备列表接口超时。
+        """
+        return (
+            select(column)
+            .where(DeviceData.device_id == Device.device_id)
+            .order_by(DeviceData.time.desc())
+            .limit(1)
+            .scalar_subquery()
         )
-        .where(DeviceData.device_id.in_(visible_device_ids))
-        .distinct(DeviceData.device_id)
-        .order_by(DeviceData.device_id, DeviceData.time.desc())
-        .subquery()
-    )
 
     # 基础查询条件（用于计数和查询）：可见性条件 + 筛选条件
     base_conditions = [*visibility_conditions]
@@ -201,12 +198,11 @@ async def list_devices(
             Device.last_seen_at,
             Device.created_at,
             Zone.name.label("zone_name"),
-            latest_data_query.c.temp,
-            latest_data_query.c.humi,
-            latest_data_query.c.alarmtemp,
+            latest_value(DeviceData.temp).label("temp"),
+            latest_value(DeviceData.humi).label("humi"),
+            latest_value(DeviceData.alarmtemp).label("alarmtemp"),
         )
         .join(Zone, Device.zone_id == Zone.id, isouter=True)
-        .join(latest_data_query, Device.device_id == latest_data_query.c.device_id, isouter=True)
         .where(and_(*base_conditions))
     )
 
